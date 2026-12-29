@@ -4,12 +4,15 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { Compass, Eye, Footprints, Mountain, Snowflake, Sparkles, Sun, Sunrise } from "lucide-react";
 import type { GameMonument, LivePerfStats, WeatherMood } from "../types";
 import {
+  makeCarvedBalustradePbr,
   makeCarvedMarblePbr,
+  makeCarvedPostPbr,
   makeCourtyardFlagstonePbr,
   makeDarkWoodPbr,
   makeDragonRampPbr,
   makeHexiPolychromePbr,
   makeImperialPlaqueTexture,
+  makeImperialStairPbr,
   makeImperialTilePbr,
   makeLanternHaloTexture,
   makeLatticeDoorPbr,
@@ -369,8 +372,46 @@ function createCourtyardLampPost(
   return { group: g, tasselPivot: lan.tasselPivot, halo: lan.halo };
 }
 
+// Create a BoxGeometry whose side-face UVs repeat uniformly at real-world scale (no stretched carved relief!)
+function createCarvedRailingBox(
+  w: number,
+  h: number,
+  d: number,
+  mat: THREE.MeshStandardMaterial,
+  baySpan = 3.6
+): THREE.Mesh {
+  const geom = new THREE.BoxGeometry(w, h, d);
+  const uv = geom.attributes.uv;
+  const pos = geom.attributes.position;
+  const norm = geom.attributes.normal;
+  for (let i = 0; i < pos.count; i++) {
+    const nx = Math.abs(norm.getX(i));
+    const ny = Math.abs(norm.getY(i));
+    const uOrig = uv.getX(i);
+    const vOrig = uv.getY(i);
+    if (ny > 0.5) {
+      // Top / bottom handrail cap
+      uv.setXY(i, uOrig * Math.max(1, w / baySpan), vOrig * Math.max(1, d / baySpan));
+    } else if (nx > 0.5) {
+      // Left / right face (+X / -X): span is d
+      uv.setXY(i, uOrig * Math.max(0.5, d / baySpan), vOrig);
+    } else {
+      // Front / back face (+Z / -Z): span is w
+      uv.setXY(i, uOrig * Math.max(0.5, w / baySpan), vOrig);
+    }
+  }
+  uv.needsUpdate = true;
+  const mesh = new THREE.Mesh(geom, mat);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
 interface PalaceMaterials {
   marble: THREE.MeshStandardMaterial;
+  balustradePanel: THREE.MeshStandardMaterial;
+  balustradePost: THREE.MeshStandardMaterial;
+  stairStep: THREE.MeshStandardMaterial;
   dragonRamp: THREE.MeshStandardMaterial;
   vermilionPillar: THREE.MeshStandardMaterial;
   palaceWall: THREE.MeshStandardMaterial;
@@ -410,8 +451,8 @@ function buildTaiheHallScene(root: THREE.Group, mats: PalaceMaterials, anim: Ani
   ground.receiveShadow = true;
   root.add(ground);
 
-  // Imperial Marble Avenue + Side Kerbs
-  const axisWay = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.16, 60), mats.marble);
+  // Colored Imperial Ochre-Stone Avenue leading to the Staircase
+  const axisWay = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.16, 60), mats.stairStep);
   axisWay.position.set(0, 0.08, 43);
   axisWay.receiveShadow = true;
   root.add(axisWay);
@@ -441,22 +482,19 @@ function buildTaiheHallScene(root: THREE.Group, mats: PalaceMaterials, anim: Ani
     const hw = t.w * 0.5 - 0.32;
     const hd = t.d * 0.5 - 0.32;
 
-    // Carved Solid Marble Balustrade Panels (汉白玉雕花栏板)
-    const panelH = 0.78;
-    const panelBack = new THREE.Mesh(new THREE.BoxGeometry(t.w - 0.7, panelH, 0.14), mats.marble);
+    // Rough Carved Ancient Pattern Balustrade Panels (粗凿古代回纹祥云莲花雕花栏板)
+    const panelH = 0.82;
+    const panelBack = createCarvedRailingBox(t.w - 0.7, panelH, 0.16, mats.balustradePanel, 3.6);
     panelBack.position.set(0, topY + panelH * 0.5, -hd);
-    panelBack.castShadow = true;
     root.add(panelBack);
     for (const side of [-1, 1]) {
-      const panelS = new THREE.Mesh(new THREE.BoxGeometry(0.14, panelH, t.d - 0.7), mats.marble);
+      const panelS = createCarvedRailingBox(0.16, panelH, t.d - 0.7, mats.balustradePanel, 3.6);
       panelS.position.set(side * hw, topY + panelH * 0.5, 0);
-      panelS.castShadow = true;
       root.add(panelS);
 
       const frontW = hw - 4.45;
-      const panelF = new THREE.Mesh(new THREE.BoxGeometry(frontW, panelH, 0.14), mats.marble);
+      const panelF = createCarvedRailingBox(frontW, panelH, 0.16, mats.balustradePanel, 3.6);
       panelF.position.set(side * (4.45 + frontW * 0.5), topY + panelH * 0.5, hd);
-      panelF.castShadow = true;
       root.add(panelF);
     }
 
@@ -477,8 +515,16 @@ function buildTaiheHallScene(root: THREE.Group, mats: PalaceMaterials, anim: Ani
     }
   }
 
-  const instPosts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.28, 1.12, 0.28), mats.marble, postPositions.length);
-  const instFinials = new THREE.InstancedMesh(new THREE.SphereGeometry(0.17, 10, 8), mats.marble, postPositions.length);
+  const instPosts = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(0.28, 1.12, 0.28),
+    mats.balustradePost,
+    postPositions.length
+  );
+  const instFinials = new THREE.InstancedMesh(
+    new THREE.SphereGeometry(0.17, 10, 8),
+    mats.balustradePost,
+    postPositions.length
+  );
   postPositions.forEach((p, idx) => {
     dummy.position.copy(p);
     dummy.rotation.set(0, 0, 0);
@@ -496,7 +542,7 @@ function buildTaiheHallScene(root: THREE.Group, mats: PalaceMaterials, anim: Ani
   // Protruding carved marble dragon-head waterspouts (千龙吐水螭首)
   const instSpouts = new THREE.InstancedMesh(
     new THREE.BoxGeometry(0.2, 0.2, 0.65),
-    mats.marble,
+    mats.balustradePost,
     spoutPositions.length
   );
   spoutPositions.forEach((sp, i) => {
@@ -508,13 +554,13 @@ function buildTaiheHallScene(root: THREE.Group, mats: PalaceMaterials, anim: Ani
   });
   root.add(instSpouts);
 
-  // Central Walkable Imperial Staircase + 1024px Carved Nine-Dragon Marble Ramp (丹陛御路)
+  // Colored Walkable Imperial Staircase + 1024px Carved Ochre Nine-Dragon Ramp (上色御阶 + 丹陛御路)
   const numSteps = 24;
   for (let i = 0; i < numSteps; i++) {
     const frac = (i + 1) / numSteps;
     const sy = frac * 5.0;
     const sz = 21.6 - frac * 11.2;
-    const step = new THREE.Mesh(new THREE.BoxGeometry(8.8, sy, 0.52), mats.marble);
+    const step = new THREE.Mesh(new THREE.BoxGeometry(8.8, sy, 0.52), mats.stairStep);
     step.position.set(0, sy * 0.5, sz);
     step.receiveShadow = true;
     step.castShadow = true;
@@ -526,12 +572,11 @@ function buildTaiheHallScene(root: THREE.Group, mats: PalaceMaterials, anim: Ani
   ramp.receiveShadow = true;
   root.add(ramp);
 
-  // Flanking sloped marble stair balustrades
+  // Flanking rough carved ancient-pattern stair balustrades
   for (const sx of [-4.45, -1.65, 1.65, 4.45]) {
-    const banister = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.85, 12.4), mats.marble);
-    banister.position.set(sx, 2.95, 16.0);
+    const banister = createCarvedRailingBox(0.32, 0.88, 12.4, mats.balustradePanel, 3.2);
+    banister.position.set(sx, 2.96, 16.0);
     banister.rotation.x = Math.atan2(5.0, 11.2);
-    banister.castShadow = true;
     root.add(banister);
   }
 
@@ -622,7 +667,7 @@ function buildTaiheHallScene(root: THREE.Group, mats: PalaceMaterials, anim: Ani
   upperRoof.position.set(0, floorY + 15.15, 0);
   root.add(upperRoof);
 
-  // Main Glazed Ridge + Sculpted Chiwen Dragon Heads (正脊 + 琉璃大吻) + 4 Corner Ridge Beasts (檐角走兽)
+  // Main Glazed Ridge + Sculpted Chiwen Dragon Heads (正脊 + 琉璃大吻)
   const ridge = new THREE.Mesh(new THREE.BoxGeometry(17.8, 0.78, 0.68), mats.goldRidge);
   ridge.position.set(0, floorY + 20.75, 0);
   root.add(ridge);
@@ -634,17 +679,6 @@ function buildTaiheHallScene(root: THREE.Group, mats: PalaceMaterials, anim: Ani
     cwTail.position.set(s * 9.3, floorY + 22.35, 0);
     cwTail.rotation.z = -s * 0.45;
     root.add(cwTail);
-  }
-  // Immortal & Mythical Beasts along all 4 lower & upper upturned eaves
-  const beastGeom = new THREE.ConeGeometry(0.18, 0.55, 6);
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) {
-      for (let bi = 0; bi < 6; bi++) {
-        const b = new THREE.Mesh(beastGeom, mats.goldRidge);
-        b.position.set(sx * (18.4 - bi * 0.55), floorY + 10.35 + bi * 0.14, sz * (10.7 - bi * 0.35));
-        root.add(b);
-      }
-    }
   }
 
   // 6. Handcrafted Multi-Part Hexagonal Imperial Silk Palace Lanterns (16 盏精雕红木绢纱六角宫灯!)
@@ -783,14 +817,20 @@ function buildQinianHallScene(root: THREE.Group, mats: PalaceMaterials, anim: An
     cyl.receiveShadow = true;
     root.add(cyl);
 
-    // Circular marble balustrade ring (open at south staircase)
-    const railRing = new THREE.Mesh(
-      new THREE.CylinderGeometry(t.r - 0.34, t.r - 0.34, 0.72, 64, 1, true, 0.18, Math.PI * 2 - 0.36),
-      mats.marble
-    );
-    railRing.position.set(0, t.y + t.h * 0.5 + 0.36, 0);
-    railRing.material = mats.marble.clone();
-    (railRing.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
+    // Circular rough carved ancient-pattern balustrade ring (open at south staircase)
+    const ringGeom = new THREE.CylinderGeometry(t.r - 0.34, t.r - 0.34, 0.78, 72, 1, true, 0.18, Math.PI * 2 - 0.36);
+    const ringUv = ringGeom.attributes.uv;
+    const ringRepeats = Math.max(8, Math.round((2 * Math.PI * t.r) / 3.4));
+    for (let k = 0; k < ringUv.count; k++) {
+      ringUv.setX(k, ringUv.getX(k) * ringRepeats);
+    }
+    ringUv.needsUpdate = true;
+    const ringMat = mats.balustradePanel.clone();
+    ringMat.side = THREE.DoubleSide;
+    const railRing = new THREE.Mesh(ringGeom, ringMat);
+    railRing.position.set(0, t.y + t.h * 0.5 + 0.39, 0);
+    railRing.castShadow = true;
+    railRing.receiveShadow = true;
     root.add(railRing);
 
     const nPosts = Math.round(t.r * 3.1);
@@ -803,8 +843,16 @@ function buildQinianHallScene(root: THREE.Group, mats: PalaceMaterials, anim: An
       postPos.push(new THREE.Vector3(x, topY, z));
     }
   }
-  const instPosts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.26, 1.08, 0.26), mats.marble, postPos.length);
-  const instCaps = new THREE.InstancedMesh(new THREE.SphereGeometry(0.16, 8, 8), mats.marble, postPos.length);
+  const instPosts = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(0.26, 1.08, 0.26),
+    mats.balustradePost,
+    postPos.length
+  );
+  const instCaps = new THREE.InstancedMesh(
+    new THREE.SphereGeometry(0.16, 8, 8),
+    mats.balustradePost,
+    postPos.length
+  );
   postPos.forEach((p, i) => {
     dummy.position.copy(p);
     dummy.scale.set(1, 1, 1);
@@ -816,12 +864,12 @@ function buildQinianHallScene(root: THREE.Group, mats: PalaceMaterials, anim: An
   });
   root.add(instPosts, instCaps);
 
-  // Walkable South Staircase + Carved Marble Dragon Ramp
+  // Colored Walkable South Staircase + Carved Ochre Marble Dragon Ramp + Sloped Banisters
   for (let i = 0; i < 22; i++) {
     const frac = (i + 1) / 22;
     const sy = frac * 4.95;
     const sz = 26.2 - frac * 11.8;
-    const step = new THREE.Mesh(new THREE.BoxGeometry(7.0, sy, 0.58), mats.marble);
+    const step = new THREE.Mesh(new THREE.BoxGeometry(7.0, sy, 0.58), mats.stairStep);
     step.position.set(0, sy * 0.5, sz);
     step.receiveShadow = true;
     root.add(step);
@@ -830,6 +878,12 @@ function buildQinianHallScene(root: THREE.Group, mats: PalaceMaterials, anim: An
   ramp.position.set(0, 2.65, 20.3);
   ramp.rotation.x = Math.atan2(4.95, 11.8);
   root.add(ramp);
+  for (const sx of [-3.55, -1.3, 1.3, 3.55]) {
+    const banister = createCarvedRailingBox(0.28, 0.84, 12.6, mats.balustradePanel, 3.2);
+    banister.position.set(sx, 2.92, 20.3);
+    banister.rotation.x = Math.atan2(4.95, 11.8);
+    root.add(banister);
+  }
 
   // Circular Vermilion Hall + 24 Pillars + 1024px Glowing Lattice Doors
   const floorY = 4.95;
@@ -1127,6 +1181,9 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
     const hexiPbr = makeHexiPolychromePbr(aniso);
     const doorPbr = makeLatticeDoorPbr(aniso, 6);
     const marblePbr = makeCarvedMarblePbr(aniso, 6, 3);
+    const balustradePbr = makeCarvedBalustradePbr(aniso, 1, 1);
+    const postPbr = makeCarvedPostPbr(aniso);
+    const stairPbr = makeImperialStairPbr(aniso, 4, 1);
     const rampPbr = makeDragonRampPbr(aniso);
     const courtyardPbr = makeCourtyardFlagstonePbr(aniso);
     const lanternSilkPbr = makePalaceLanternSilkPbr(aniso);
@@ -1139,18 +1196,46 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
       marble: new THREE.MeshStandardMaterial({
         map: marblePbr.map,
         normalMap: marblePbr.normalMap,
-        normalScale: new THREE.Vector2(0.9, 0.9),
-        roughness: 0.82,
+        normalScale: new THREE.Vector2(0.95, 0.95),
+        roughness: 0.86,
         metalness: 0.0,
-        envMapIntensity: 0.18,
+        envMapIntensity: 0.14,
+      }),
+      balustradePanel: new THREE.MeshStandardMaterial({
+        map: balustradePbr.map,
+        normalMap: balustradePbr.normalMap,
+        normalScale: new THREE.Vector2(1.65, 1.65),
+        roughnessMap: balustradePbr.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.0,
+        envMapIntensity: 0.08,
+      }),
+      balustradePost: new THREE.MeshStandardMaterial({
+        map: postPbr.map,
+        normalMap: postPbr.normalMap,
+        normalScale: new THREE.Vector2(1.5, 1.5),
+        roughnessMap: postPbr.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.0,
+        envMapIntensity: 0.08,
+      }),
+      stairStep: new THREE.MeshStandardMaterial({
+        map: stairPbr.map,
+        normalMap: stairPbr.normalMap,
+        normalScale: new THREE.Vector2(1.4, 1.4),
+        roughnessMap: stairPbr.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.0,
+        envMapIntensity: 0.1,
       }),
       dragonRamp: new THREE.MeshStandardMaterial({
         map: rampPbr.map,
         normalMap: rampPbr.normalMap,
-        normalScale: new THREE.Vector2(1.25, 1.25),
-        roughness: 0.8,
+        normalScale: new THREE.Vector2(1.55, 1.55),
+        roughnessMap: rampPbr.roughnessMap,
+        roughness: 1.0,
         metalness: 0.0,
-        envMapIntensity: 0.2,
+        envMapIntensity: 0.12,
       }),
       vermilionPillar: new THREE.MeshStandardMaterial({
         map: pillarPbr.map,

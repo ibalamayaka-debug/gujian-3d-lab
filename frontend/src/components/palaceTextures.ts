@@ -723,67 +723,430 @@ export function makeCarvedMarblePbr(anisotropy: number, repX = 6, repY = 3): Pbr
   };
 }
 
-// 5. 1024x1024 Imperial Carved Dragon Carpet Marble Ramp (九龙戏珠汉白玉丹陛御路)
+// 5. 1024x1024 Imperial Carved Dragon Carpet Marble Ramp (暖赭古石九龙戏珠丹陛御路 · 上色浮雕 + 粗凿质感)
 export function makeDragonRampPbr(anisotropy: number): PbrTextureSet {
   const W = 1024;
   const H = 1024;
   const cCol = document.createElement("canvas");
-  const cBump = document.createElement("canvas");
-  cCol.width = cBump.width = W;
-  cCol.height = cBump.height = H;
+  const cHeight = document.createElement("canvas");
+  const cRough = document.createElement("canvas");
+  cCol.width = cHeight.width = cRough.width = W;
+  cCol.height = cHeight.height = cRough.height = H;
   const ctx = cCol.getContext("2d")!;
-  const btx = cBump.getContext("2d")!;
+  const htx = cHeight.getContext("2d")!;
+  const rtx = cRough.getContext("2d")!;
 
-  ctx.fillStyle = "#e5e1d7";
+  // Warm aged imperial ochre-sandstone base instead of washed-out white
+  ctx.fillStyle = "#c9b38c";
   ctx.fillRect(0, 0, W, H);
-  btx.fillStyle = "#686868";
-  btx.fillRect(0, 0, W, H);
+  htx.fillStyle = "#5c5c5c";
+  htx.fillRect(0, 0, W, H);
+  rtx.fillStyle = "#ebebeb";
+  rtx.fillRect(0, 0, W, H);
 
-  ctx.strokeStyle = "#b0a99a";
-  ctx.lineWidth = 28;
-  ctx.strokeRect(24, 24, W - 48, H - 48);
-  btx.strokeStyle = "#ffffff";
-  btx.lineWidth = 28;
-  btx.strokeRect(24, 24, W - 48, H - 48);
+  // Subtle weathered stone mottling
+  for (let i = 0; i < 6500; i++) {
+    const gx = Math.floor(hash2(i, 2.9) * W);
+    const gy = Math.floor(hash2(i, 14.3) * H);
+    const sz = 1 + (i % 3);
+    ctx.fillStyle = i % 2 === 0 ? "rgba(92, 68, 42, 0.14)" : "rgba(244, 232, 204, 0.1)";
+    ctx.fillRect(gx, gy, sz, sz);
+    htx.fillStyle = i % 2 === 0 ? "rgba(155,155,155,0.22)" : "rgba(65,65,65,0.22)";
+    htx.fillRect(gx, gy, sz, sz);
+  }
 
+  // Deep antique ochre-crimson recessed outer frame + carved scroll border (卷草边饰)
+  ctx.strokeStyle = "#7a3b22";
+  ctx.lineWidth = 42;
+  ctx.strokeRect(30, 30, W - 60, H - 60);
+  ctx.strokeStyle = "#d8b468";
+  ctx.lineWidth = 14;
+  ctx.strokeRect(30, 30, W - 60, H - 60);
+  htx.strokeStyle = "#ffffff";
+  htx.lineWidth = 28;
+  htx.strokeRect(30, 30, W - 60, H - 60);
+
+  // Carved sea waves at bottom (海水江崖) with shadowed crevices
   for (let row = 0; row < 4; row++) {
-    const y = H - 80 - row * 48;
-    for (let x = 70; x < W - 70; x += 72) {
-      ctx.strokeStyle = "#b8b0a2";
-      ctx.lineWidth = 8;
+    const y = H - 84 - row * 50;
+    for (let x = 76; x < W - 76; x += 72) {
+      ctx.strokeStyle = "#6e5134";
+      ctx.lineWidth = 14;
       ctx.beginPath();
       ctx.arc(x, y, 34, Math.PI, 0);
       ctx.stroke();
-      btx.strokeStyle = "#e8e8e8";
-      btx.lineWidth = 10;
-      btx.beginPath();
-      btx.arc(x, y, 34, Math.PI, 0);
-      btx.stroke();
+
+      ctx.strokeStyle = "#dec698";
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.arc(x, y, 34, Math.PI, 0);
+      ctx.stroke();
+
+      htx.strokeStyle = "#f0f0f0";
+      htx.lineWidth = 12;
+      htx.beginPath();
+      htx.arc(x, y, 34, Math.PI, 0);
+      htx.stroke();
     }
   }
 
+  // Central Coiling Carved Clouds & Imperial Dragons (云龙浮雕 + 赭金勾色)
   for (let i = 0; i < 3; i++) {
     const cy = 220 + i * 235;
-    for (const target of [
-      { c: ctx, col: "#b4ac9d", w: 18 },
-      { c: btx, col: "#ffffff", w: 22 },
-    ]) {
-      target.c.strokeStyle = target.col;
-      target.c.lineWidth = target.w;
-      target.c.beginPath();
-      target.c.moveTo(180, cy + 40);
-      target.c.bezierCurveTo(320, cy - 110, 700, cy + 110, 844, cy - 40);
-      target.c.stroke();
-      target.c.fillStyle = target.col;
-      target.c.beginPath();
-      target.c.arc(W / 2, cy, 34, 0, Math.PI * 2);
-      target.c.fill();
-    }
+    // Deep shadow recess behind carved dragon
+    ctx.strokeStyle = "#6c4828";
+    ctx.lineWidth = 30;
+    ctx.beginPath();
+    ctx.moveTo(180, cy + 44);
+    ctx.bezierCurveTo(320, cy - 106, 700, cy + 114, 844, cy - 36);
+    ctx.stroke();
+
+    // Raised antique gold-ochre dragon body
+    ctx.strokeStyle = "#e2c382";
+    ctx.lineWidth = 18;
+    ctx.beginPath();
+    ctx.moveTo(180, cy + 40);
+    ctx.bezierCurveTo(320, cy - 110, 700, cy + 110, 844, cy - 40);
+    ctx.stroke();
+
+    htx.strokeStyle = "#ffffff";
+    htx.lineWidth = 24;
+    htx.beginPath();
+    htx.moveTo(180, cy + 40);
+    htx.bezierCurveTo(320, cy - 110, 700, cy + 110, 844, cy - 40);
+    htx.stroke();
+
+    // Flaming pearl in antique cinnabar-gold
+    ctx.fillStyle = "#9c3b22";
+    ctx.beginPath();
+    ctx.arc(W / 2, cy, 40, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#e6be6a";
+    ctx.beginPath();
+    ctx.arc(W / 2, cy, 28, 0, Math.PI * 2);
+    ctx.fill();
+    htx.fillStyle = "#ffffff";
+    htx.beginPath();
+    htx.arc(W / 2, cy, 36, 0, Math.PI * 2);
+    htx.fill();
   }
 
   return {
     map: finalizeTex(cCol, 1, 1, anisotropy, true),
-    normalMap: finalizeTex(heightToNormalCanvas(cBump, 2.8), 1, 1, anisotropy, false),
+    normalMap: finalizeTex(heightToNormalCanvas(cHeight, 3.4), 1, 1, anisotropy, false),
+    roughnessMap: finalizeTex(cRough, 1, 1, anisotropy, false),
+  };
+}
+
+// 5b. 1024x512 Colored Imperial Staircase Stone & Carved Riser PBR (宫廷上色石阶 · 暖赭青砖踏步 + 朱赭纹饰立面)
+export function makeImperialStairPbr(anisotropy: number, repX = 4, repY = 1): PbrTextureSet {
+  const W = 1024;
+  const H = 512;
+  const cCol = document.createElement("canvas");
+  const cHeight = document.createElement("canvas");
+  const cRough = document.createElement("canvas");
+  cCol.width = cHeight.width = cRough.width = W;
+  cCol.height = cHeight.height = cRough.height = H;
+  const ctx = cCol.getContext("2d")!;
+  const htx = cHeight.getContext("2d")!;
+  const rtx = cRough.getContext("2d")!;
+
+  // Warm aged ochre-terracotta stone base (distinct warm imperial color vs white terrace)
+  ctx.fillStyle = "#b88e62";
+  ctx.fillRect(0, 0, W, H);
+  htx.fillStyle = "#808080";
+  htx.fillRect(0, 0, W, H);
+  rtx.fillStyle = "#f0f0f0";
+  rtx.fillRect(0, 0, W, H);
+
+  // Stone slab blocks with subtle warm terracotta / sandstone variation
+  const blockW = 256;
+  for (let x = 0; x < W; x += blockW) {
+    const shade = (hash2(x, 3.7) - 0.5) * 26;
+    ctx.fillStyle = `rgb(${Math.round(182 + shade)}, ${Math.round(138 + shade * 0.8)}, ${Math.round(96 + shade * 0.6)})`;
+    ctx.fillRect(x + 3, 4, blockW - 6, H - 8);
+
+    // Chiseled mortar joints
+    ctx.fillStyle = "rgba(74, 44, 24, 0.55)";
+    ctx.fillRect(x, 0, 5, H);
+    htx.fillStyle = "#242424";
+    htx.fillRect(x, 0, 6, H);
+  }
+
+  // Imperial crimson-ochre decorative trim band near stair lip (朱赭踏步边饰)
+  ctx.fillStyle = "#8a2d22";
+  ctx.fillRect(0, 18, W, 38);
+  ctx.fillStyle = "#d4a858";
+  ctx.fillRect(0, 14, W, 6);
+  ctx.fillRect(0, 56, W, 6);
+  htx.fillStyle = "#c8c8c8";
+  htx.fillRect(0, 14, W, 48);
+
+  // Subtle carved fret ticks along the band
+  ctx.strokeStyle = "#e0be78";
+  ctx.lineWidth = 3;
+  for (let x = 16; x < W; x += 48) {
+    ctx.strokeRect(x, 24, 30, 26);
+    htx.strokeStyle = "#f4f4f4";
+    htx.lineWidth = 3;
+    htx.strokeRect(x, 24, 30, 26);
+  }
+
+  // Heavy rough chiseled stone pores & foot-traffic patina
+  for (let i = 0; i < 6000; i++) {
+    const gx = Math.floor(hash2(i, 6.1) * W);
+    const gy = Math.floor(hash2(i, 15.7) * H);
+    const sz = 1 + (i % 3);
+    ctx.fillStyle = i % 2 === 0 ? "rgba(62, 38, 22, 0.14)" : "rgba(240, 220, 185, 0.08)";
+    ctx.fillRect(gx, gy, sz, sz);
+    htx.fillStyle = i % 2 === 0 ? "rgba(175,175,175,0.28)" : "rgba(65,65,65,0.28)";
+    htx.fillRect(gx, gy, sz, sz);
+  }
+
+  return {
+    map: finalizeTex(cCol, repX, repY, anisotropy, true),
+    normalMap: finalizeTex(heightToNormalCanvas(cHeight, 3.2), repX, repY, anisotropy, false),
+    roughnessMap: finalizeTex(cRough, repX, repY, anisotropy, false),
+  };
+}
+
+// 5c. 1024x512 Rough Carved Ancient Chinese Balustrade Panel PBR (粗凿古代花纹栏板 · 回纹 + 宝瓶祥云莲花浮雕)
+export function makeCarvedBalustradePbr(anisotropy: number, repX = 1, repY = 1): PbrTextureSet {
+  const W = 1024;
+  const H = 512;
+  const cCol = document.createElement("canvas");
+  const cHeight = document.createElement("canvas");
+  const cRough = document.createElement("canvas");
+  cCol.width = cHeight.width = cRough.width = W;
+  cCol.height = cHeight.height = cRough.height = H;
+  const ctx = cCol.getContext("2d")!;
+  const htx = cHeight.getContext("2d")!;
+  const rtx = cRough.getContext("2d")!;
+
+  // Weathered rough antique limestone-marble base (warmer, aged, deeply textured)
+  ctx.fillStyle = "#cfc7b8";
+  ctx.fillRect(0, 0, W, H);
+  htx.fillStyle = "#767676";
+  htx.fillRect(0, 0, W, H);
+  // Extremely matte rough chiseled stone (0.90 - 0.99)
+  rtx.fillStyle = "#f2f2f2";
+  rtx.fillRect(0, 0, W, H);
+
+  // Heavy rough chiseled pitting & age mottling across the entire stone slab
+  for (let i = 0; i < 140; i++) {
+    const px = hash2(i, 1.9) * W;
+    const py = hash2(i, 7.4) * H;
+    const rad = 18 + hash2(i, 13.8) * 58;
+    const g = ctx.createRadialGradient(px, py, 2, px, py, rad);
+    g.addColorStop(0, i % 2 === 0 ? "rgba(92, 84, 72, 0.18)" : "rgba(235, 228, 214, 0.14)");
+    g.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(px - rad, py - rad, rad * 2, rad * 2);
+  }
+
+  // Top Handrail Molding (寻杖) & Bottom Base Curb (地栿)
+  ctx.fillStyle = "#dcd5c8";
+  ctx.fillRect(0, 0, W, 56);
+  ctx.fillRect(0, H - 54, W, 54);
+  ctx.fillStyle = "rgba(68, 60, 50, 0.55)";
+  ctx.fillRect(0, 56, W, 8);
+  ctx.fillRect(0, H - 62, W, 8);
+
+  htx.fillStyle = "#e6e6e6";
+  htx.fillRect(0, 0, W, 54);
+  htx.fillRect(0, H - 52, W, 52);
+  htx.fillStyle = "#181818";
+  htx.fillRect(0, 54, W, 10);
+  htx.fillRect(0, H - 62, W, 10);
+
+  // Traditional Chinese Key-Fret Border (回纹边饰) along top and bottom rails
+  const drawKeyFretRow = (yTop: number) => {
+    const unit = 48;
+    for (let x = 8; x < W - 8; x += unit) {
+      for (const [c, col, lw] of [
+        [ctx, "#7a7060", 5] as const,
+        [htx, "#d8d8d8", 5] as const,
+      ]) {
+        c.strokeStyle = col;
+        c.lineWidth = lw;
+        c.beginPath();
+        c.moveTo(x, yTop + 32);
+        c.lineTo(x, yTop + 4);
+        c.lineTo(x + 36, yTop + 4);
+        c.lineTo(x + 36, yTop + 28);
+        c.lineTo(x + 12, yTop + 28);
+        c.lineTo(x + 12, yTop + 14);
+        c.lineTo(x + 26, yTop + 14);
+        c.stroke();
+      }
+    }
+  };
+  drawKeyFretRow(68);
+  drawKeyFretRow(H - 104);
+
+  // Two Carved Balustrade Panel Bays (华板 + 宝瓶祥云莲花浮雕) per 1024px tile
+  for (let bay = 0; bay < 2; bay++) {
+    const bx = bay * 512 + 26;
+    const by = 114;
+    const bw = 460;
+    const bh = 282;
+
+    // Deeply recessed panel background (darker weathered groove)
+    ctx.fillStyle = "#b3aa98";
+    ctx.fillRect(bx, by, bw, bh);
+    htx.fillStyle = "#404040";
+    htx.fillRect(bx, by, bw, bh);
+
+    // Double chiseled relief border frame (如意卷角框)
+    ctx.strokeStyle = "#6c6252";
+    ctx.lineWidth = 12;
+    ctx.strokeRect(bx, by, bw, bh);
+    ctx.strokeStyle = "#dfd8ca";
+    ctx.lineWidth = 6;
+    ctx.strokeRect(bx + 12, by + 12, bw - 24, bh - 24);
+    htx.strokeStyle = "#f0f0f0";
+    htx.lineWidth = 12;
+    htx.strokeRect(bx + 6, by + 6, bw - 12, bh - 12);
+
+    // Corner Ruyi Cloud Scrolls (四角如意云纹)
+    const cx = bx + bw * 0.5;
+    const cy = by + bh * 0.5;
+    for (const sx of [-1, 1]) {
+      for (const sy of [-1, 1]) {
+        const rx = cx + sx * (bw * 0.34);
+        const ry = cy + sy * (bh * 0.28);
+        for (const [c, col, lw] of [
+          [ctx, "#6f6454", 12] as const,
+          [ctx, "#e2dacb", 6] as const,
+          [htx, "#f2f2f2", 12] as const,
+        ]) {
+          c.strokeStyle = col;
+          c.lineWidth = lw;
+          c.beginPath();
+          c.arc(rx, ry, 28, 0, Math.PI * 1.55);
+          c.stroke();
+        }
+      }
+    }
+
+    // Central Carved Auspicious Lotus & Cloud Medallion (中心缠枝莲花祥云宝瓶纹)
+    for (const [c, col, lw] of [
+      [ctx, "#665c4d", 14] as const,
+      [ctx, "#e4ddd0", 7] as const,
+      [htx, "#ffffff", 14] as const,
+    ]) {
+      c.strokeStyle = col;
+      c.lineWidth = lw;
+      // Outer trefoil cloud arch
+      c.beginPath();
+      c.ellipse(cx, cy, 118, 78, 0, 0, Math.PI * 2);
+      c.stroke();
+
+      // Interlocking lotus petals (八瓣莲花浮雕)
+      for (let p = 0; p < 8; p++) {
+        const a = (p / 8) * Math.PI * 2;
+        c.beginPath();
+        c.ellipse(cx + Math.cos(a) * 42, cy + Math.sin(a) * 34, 24, 13, a, 0, Math.PI * 2);
+        c.stroke();
+      }
+      // Side cloud tendrils
+      c.beginPath();
+      c.moveTo(cx - 118, cy);
+      c.bezierCurveTo(cx - 155, cy - 48, cx - 190, cy + 48, cx - 205, cy);
+      c.moveTo(cx + 118, cy);
+      c.bezierCurveTo(cx + 155, cy - 48, cx + 190, cy + 48, cx + 205, cy);
+      c.stroke();
+    }
+  }
+
+  // Dense rough stone chisel grain & weathering pits
+  for (let i = 0; i < 11000; i++) {
+    const gx = Math.floor(hash2(i, 4.3) * W);
+    const gy = Math.floor(hash2(i, 18.9) * H);
+    const sz = 1 + (i % 3);
+    ctx.fillStyle = i % 2 === 0 ? "rgba(62, 54, 44, 0.16)" : "rgba(248, 244, 234, 0.1)";
+    ctx.fillRect(gx, gy, sz, sz);
+    htx.fillStyle = i % 2 === 0 ? "rgba(195,195,195,0.34)" : "rgba(42,42,42,0.34)";
+    htx.fillRect(gx, gy, sz, sz);
+    rtx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.25)" : "rgba(218,218,218,0.25)";
+    rtx.fillRect(gx, gy, sz + 1, sz + 1);
+  }
+
+  return {
+    map: finalizeTex(cCol, repX, repY, anisotropy, true),
+    normalMap: finalizeTex(heightToNormalCanvas(cHeight, 3.8), repX, repY, anisotropy, false),
+    roughnessMap: finalizeTex(cRough, repX, repY, anisotropy, false),
+  };
+}
+
+// 5d. 512x512 Rough Carved Balustrade Post Texture (粗凿望柱云龙莲瓣石纹)
+export function makeCarvedPostPbr(anisotropy: number): PbrTextureSet {
+  const W = 512;
+  const H = 512;
+  const cCol = document.createElement("canvas");
+  const cHeight = document.createElement("canvas");
+  const cRough = document.createElement("canvas");
+  cCol.width = cHeight.width = cRough.width = W;
+  cCol.height = cHeight.height = cRough.height = H;
+  const ctx = cCol.getContext("2d")!;
+  const htx = cHeight.getContext("2d")!;
+  const rtx = cRough.getContext("2d")!;
+
+  ctx.fillStyle = "#cdc5b6";
+  ctx.fillRect(0, 0, W, H);
+  htx.fillStyle = "#7c7c7c";
+  htx.fillRect(0, 0, W, H);
+  rtx.fillStyle = "#f4f4f4";
+  rtx.fillRect(0, 0, W, H);
+
+  // Carved collar bands & vertical corner bevel flutes
+  for (const y of [48, 96, 412, 456]) {
+    ctx.fillStyle = "rgba(74, 66, 56, 0.55)";
+    ctx.fillRect(0, y, W, 10);
+    ctx.fillStyle = "#e3dcd0";
+    ctx.fillRect(0, y + 10, W, 12);
+    htx.fillStyle = "#222222";
+    htx.fillRect(0, y, W, 10);
+    htx.fillStyle = "#efefef";
+    htx.fillRect(0, y + 10, W, 12);
+  }
+
+  // Carved vertical cloud-scroll cartouche on post face
+  ctx.strokeStyle = "#6e6456";
+  ctx.lineWidth = 10;
+  ctx.strokeRect(72, 134, W - 144, 248);
+  htx.strokeStyle = "#f0f0f0";
+  htx.lineWidth = 12;
+  htx.strokeRect(72, 134, W - 144, 248);
+
+  for (let y = 178; y <= 340; y += 54) {
+    ctx.strokeStyle = "#7a6f5e";
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.arc(W / 2, y, 42, 0, Math.PI);
+    ctx.stroke();
+    htx.strokeStyle = "#ffffff";
+    htx.lineWidth = 10;
+    htx.beginPath();
+    ctx.arc(W / 2, y, 42, 0, Math.PI);
+    htx.stroke();
+  }
+
+  // Heavy rough chiseled grain
+  for (let i = 0; i < 6000; i++) {
+    const gx = Math.floor(hash2(i, 7.7) * W);
+    const gy = Math.floor(hash2(i, 16.3) * H);
+    const sz = 1 + (i % 3);
+    ctx.fillStyle = i % 2 === 0 ? "rgba(60, 52, 42, 0.16)" : "rgba(246, 242, 232, 0.1)";
+    ctx.fillRect(gx, gy, sz, sz);
+    htx.fillStyle = i % 2 === 0 ? "rgba(195,195,195,0.34)" : "rgba(40,40,40,0.34)";
+    htx.fillRect(gx, gy, sz, sz);
+  }
+
+  return {
+    map: finalizeTex(cCol, 1, 1, anisotropy, true),
+    normalMap: finalizeTex(heightToNormalCanvas(cHeight, 3.6), 1, 1, anisotropy, false),
+    roughnessMap: finalizeTex(cRough, 1, 1, anisotropy, false),
   };
 }
 
@@ -916,35 +1279,71 @@ export function makeLanternHaloTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-// 9. Royal Imperial Hall Plaque Texture ("太和殿" / "祈年殿" 蓝底金字御笔匾额)
-export function makeImperialPlaqueTexture(titleZh: string, anisotropy: number): THREE.CanvasTexture {
+// 9. Royal Imperial Hall Plaque Texture (繁體字、從右向左書寫御筆匾額 · 如視覺左至右為「殿 和 太」/「殿 年 祈」)
+export function makeImperialPlaqueTexture(titleTradZh: string, anisotropy: number): THREE.CanvasTexture {
   const c = document.createElement("canvas");
-  c.width = 512;
-  c.height = 256;
+  c.width = 768;
+  c.height = 384;
   const ctx = c.getContext("2d")!;
 
-  ctx.fillStyle = "#d9a21b";
-  ctx.fillRect(0, 0, 512, 256);
-  ctx.strokeStyle = "#f5d76e";
-  ctx.lineWidth = 8;
-  ctx.strokeRect(10, 10, 492, 236);
+  const drawPlaque = () => {
+    // Antique gilded carved dragon outer frame
+    ctx.fillStyle = "#c89218";
+    ctx.fillRect(0, 0, 768, 384);
+    ctx.strokeStyle = "#ecd06a";
+    ctx.lineWidth = 10;
+    ctx.strokeRect(12, 12, 744, 360);
 
-  ctx.fillStyle = "#10285c";
-  ctx.fillRect(28, 28, 456, 200);
-  ctx.strokeStyle = "#e8bc28";
-  ctx.lineWidth = 4;
-  ctx.strokeRect(36, 36, 440, 184);
+    // Subtle carved frame scroll corners
+    ctx.strokeStyle = "#8a5a08";
+    ctx.lineWidth = 6;
+    ctx.strokeRect(24, 24, 720, 336);
 
-  ctx.fillStyle = "#f8db64";
-  ctx.shadowColor = "rgba(0,0,0,0.65)";
-  ctx.shadowBlur = 8;
-  ctx.font = 'bold 94px "Noto Serif SC", "Songti SC", Georgia, serif';
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText(titleZh, 256, 134);
+    // Deep imperial lapis-blue lacquered interior
+    ctx.fillStyle = "#0e224d";
+    ctx.fillRect(38, 38, 692, 308);
+    ctx.strokeStyle = "#deb328";
+    ctx.lineWidth = 5;
+    ctx.strokeRect(48, 48, 672, 288);
 
+    // Traditional red imperial seal at top center (御寶印章)
+    ctx.fillStyle = "#a3221a";
+    ctx.fillRect(366, 60, 36, 42);
+    ctx.strokeStyle = "#e8c456";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(368, 62, 32, 38);
+
+    // Draw Traditional Chinese characters strictly RIGHT-TO-LEFT (從右向左書寫!)
+    const chars = Array.from(titleTradZh);
+    const count = chars.length;
+    ctx.fillStyle = "#f2cf58";
+    ctx.shadowColor = "rgba(0,0,0,0.72)";
+    ctx.shadowBlur = 10;
+    ctx.font = 'bold 132px "Noto Serif TC", "Kaiti TC", "STKaiti", "Songti TC", "PMingLiU", "Noto Serif SC", serif';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    const spanW = 460;
+    const rightX = 384 + spanW * 0.5;
+    const stepX = count > 1 ? spanW / (count - 1) : 0;
+    for (let i = 0; i < count; i++) {
+      const cx = count > 1 ? rightX - i * stepX : 384;
+      ctx.fillText(chars[i], cx, 212);
+    }
+    ctx.shadowBlur = 0;
+  };
+
+  drawPlaque();
   const tex = new THREE.CanvasTexture(c);
   tex.anisotropy = anisotropy;
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+
+  if (typeof document !== "undefined" && document.fonts?.ready) {
+    document.fonts.ready.then(() => {
+      drawPlaque();
+      tex.needsUpdate = true;
+    });
+  }
   return tex;
 }
