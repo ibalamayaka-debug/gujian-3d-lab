@@ -29,6 +29,8 @@ export interface AiModelEntry {
 export interface GsSceneEntry {
   key: string;
   scene_id: string;
+  quality?: "high" | "standard";
+  resolution?: string;
   name: string;
   subtitle: string;
   engine: string;

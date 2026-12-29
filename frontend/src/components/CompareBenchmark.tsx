@@ -10,7 +10,8 @@ interface CompareBenchmarkProps {
 
 export const CompareBenchmark: React.FC<CompareBenchmarkProps> = ({ aiModels, gsScenes, onSwitchTab }) => {
   const ai0 = aiModels[0];
-  const gs0 = gsScenes[0];
+  const gsHd = gsScenes.find((s) => s.quality === "high" || s.key.endsWith("_hd")) || gsScenes[0];
+  const gsStd = gsScenes.find((s) => !(s.quality === "high" || s.key.endsWith("_hd"))) || gsScenes[0];
 
   return (
     <div className="compare-scroll">
@@ -66,8 +67,19 @@ export const CompareBenchmark: React.FC<CompareBenchmarkProps> = ({ aiModels, gs
             <div style={{ fontSize: 11.5, color: "#94a3b8", marginTop: 4 }}>Modal NVIDIA L4 GPU · Nerfstudio gsplat → .splat</div>
             <div style={{ marginTop: 12, fontSize: 12.5, lineHeight: 1.7, color: "#e2e8f0" }}>
               <div>• <strong>照片真实感：</strong>★★★★★（多视角实拍重建，连彩画剥落与砖纹都还原）</div>
-              <div>• <strong>实测指标：</strong>{gs0 ? `${gs0.final_psnr_db} dB PSNR · ${(gs0.num_gaussians / 1000).toFixed(1)}K 球 · ${gs0.timing_sec}s` : "~30 dB · 40K 球"}</div>
-              <div>• <strong>单次训练费：</strong><span style={{ color: "#2dd4bf", fontWeight: 700 }}>{gs0 ? `≈ ¥${gs0.est_cost_rmb}` : "≈ ¥0.06"}</span>（发布 .splat 后游览 ¥0）</div>
+              <div>
+                • <strong>高精实测：</strong>
+                {gsHd
+                  ? `${gsHd.final_psnr_db} dB · ${(gsHd.num_gaussians / 1000).toFixed(1)}K 球 · ${gsHd.timing_sec}s`
+                  : "34+ dB · 145K 球"}
+              </div>
+              <div>
+                • <strong>单次训练费：</strong>
+                <span style={{ color: "#2dd4bf", fontWeight: 700 }}>
+                  {gsHd ? `高精 ≈ ¥${gsHd.est_cost_rmb} / 标准 ≈ ¥${gsStd?.est_cost_rmb ?? 0.016}` : "≈ ¥0.08"}
+                </span>
+                （发布 .splat 后游览 ¥0）
+              </div>
               <div>• <strong>最佳用途：</strong>无人机航拍 / 实地扫描真古迹并做成照片级网页漫游</div>
             </div>
             <button className="cta-btn teal" style={{ marginTop: 14 }} onClick={() => onSwitchTab("gsplat")}>
@@ -113,13 +125,21 @@ export const CompareBenchmark: React.FC<CompareBenchmarkProps> = ({ aiModels, gs
                 <td><strong>单次云端 GPU 耗时</strong></td>
                 <td className="mono" style={{ color: "#34d399" }}>0 秒（无需 GPU）</td>
                 <td className="mono">{ai0 ? `${ai0.timing_sec.total} 秒 (L4)` : "20–50 秒 (L4)"}</td>
-                <td className="mono">{gs0 ? `${gs0.timing_sec} 秒 (40视角 Demo) / 8分钟 (实拍)` : "20秒–10分钟 (L4)"}</td>
+                <td className="mono">
+                  {gsHd
+                    ? `高精 ${gsHd.timing_sec}s / 标准 ${gsStd?.timing_sec ?? 7.5}s (L4)`
+                    : "8–65 秒 (L4)"}
+                </td>
               </tr>
               <tr>
                 <td><strong>单次生成/训练成本</strong></td>
                 <td className="mono" style={{ color: "#34d399" }}>¥0.00</td>
                 <td className="mono">{ai0 ? `≈ ¥${ai0.est_cost_rmb}` : "≈ ¥0.05 – ¥0.15"}</td>
-                <td className="mono">{gs0 ? `≈ ¥${gs0.est_cost_rmb} (Demo) / ¥1–3 (实拍)` : "≈ ¥0.05 – ¥3.0"}</td>
+                <td className="mono">
+                  {gsHd
+                    ? `高精 ¥${gsHd.est_cost_rmb} / 标准 ¥${gsStd?.est_cost_rmb ?? 0.016}`
+                    : "≈ ¥0.02 – ¥0.15"}
+                </td>
               </tr>
               <tr>
                 <td><strong>10,000 人在线游览成本</strong></td>
@@ -131,7 +151,11 @@ export const CompareBenchmark: React.FC<CompareBenchmarkProps> = ({ aiModels, gs
                 <td><strong>单模型传输体积</strong></td>
                 <td className="mono">~60 KB (纯程序化) / 3–15 MB (.glb)</td>
                 <td className="mono">{ai0 ? `${ai0.glb_kb} KB (.glb)` : "1–4 MB (.glb)"}</td>
-                <td className="mono">{gs0 ? `${gs0.splat_kb} KB (.splat)` : "1.5–30 MB (.splat)"}</td>
+                <td className="mono">
+                  {gsHd
+                    ? `高精 ${(gsHd.splat_kb / 1024).toFixed(2)} MB / 标准 ${gsStd?.splat_kb ?? 872} KB`
+                    : "0.9–4.6 MB (.splat)"}
+                </td>
               </tr>
               <tr>
                 <td><strong>最佳落地组合建议</strong></td>

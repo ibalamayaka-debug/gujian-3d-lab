@@ -253,7 +253,7 @@ export default {
       if (!env.COMPUTE_BASE_URL) {
         return jsonResp({ error: "Modal GPU endpoint not configured" }, 503, env);
       }
-      let body: { scene_id?: string; iterations?: number; n_views?: number };
+      let body: { scene_id?: string; iterations?: number; n_views?: number; quality?: string };
       try {
         body = (await request.json()) as typeof body;
       } catch {
@@ -272,13 +272,15 @@ export default {
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (env.COMPUTE_AUTH_TOKEN) headers["Authorization"] = `Bearer ${env.COMPUTE_AUTH_TOKEN}`;
 
+      const isHd = body.quality === "high" || String(body.scene_id || "").endsWith("_hd");
       const modalRes = await fetch(`${env.COMPUTE_BASE_URL.replace(/\/$/, "")}/reconstruct-3dgs`, {
         method: "POST",
         headers,
         body: JSON.stringify({
-          scene_id: body.scene_id || "taihe_palace_gs",
-          iterations: Math.min(Math.max(Number(body.iterations ?? 1600), 600), 3000),
-          n_views: Math.min(Math.max(Number(body.n_views ?? 40), 24), 56),
+          scene_id: body.scene_id || "taihe_palace_hd",
+          iterations: Math.min(Math.max(Number(body.iterations ?? (isHd ? 4200 : 1600)), 600), 5400),
+          n_views: Math.min(Math.max(Number(body.n_views ?? (isHd ? 72 : 40)), 24), 84),
+          quality: isHd ? "high" : "standard",
         }),
       });
       if (!modalRes.ok) {

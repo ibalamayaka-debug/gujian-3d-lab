@@ -148,9 +148,10 @@ def fastapi_app():
             raise HTTPException(status_code=401, detail="Unauthorized")
         try:
             res = run_cuda_gsplat_reconstruction(
-                scene_id=str(payload.get("scene_id", "taihe_palace_gs")),
+                scene_id=str(payload.get("scene_id", "taihe_palace_hd")),
                 iterations=int(payload.get("iterations", 1600)),
                 n_views=int(payload.get("n_views", 40)),
+                quality=payload.get("quality"),
             )
             return res
         except Exception as exc:
