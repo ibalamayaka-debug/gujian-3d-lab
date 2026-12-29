@@ -464,10 +464,10 @@ function buildMaoGongDing(
   inBowl.receiveShadow = true;
   root.add(inBowl);
 
-  // Two Massive Upright Square-Arched Rim Handles (双立耳)
+  // Two Massive Upright Square-Arched Rim Handles (双立耳，居中立于宽厚口沿上)
   for (const s of [-1, 1]) {
     const ear = new THREE.Group();
-    const earW = 0.56;
+    const earW = 0.54;
     const earH = 0.52;
     const thick = 0.12;
     const topBar = new THREE.Mesh(new THREE.BoxGeometry(thick, 0.13, earW), bronzeExtMat);
@@ -479,28 +479,71 @@ function buildMaoGongDing(
       post.castShadow = true;
       ear.add(post);
     }
-    ear.position.set(s * 1.24, bowlY + 1.48, 0);
+    ear.position.set(s * 1.26, bowlY + 1.5, 0);
     root.add(ear);
   }
 
-  // Three Robust Western Zhou Hoof-Shaped Cabriole Legs (三蹄足)
+  // Exact piecewise-linear outer-belly elevation helper so leg tops conform cleanly to the bowl exterior without clipping inside
+  const evalBowlExtY = (r: number): number => {
+    for (let k = 0; k < 5; k++) {
+      const p0 = extPts[k];
+      const p1 = extPts[k + 1];
+      if (r <= p1.x) {
+        const t = Math.max(0, Math.min(1, (r - p0.x) / Math.max(1e-4, p1.x - p0.x)));
+        return bowlY + p0.y + (p1.y - p0.y) * t;
+      }
+    }
+    return bowlY + 1.02;
+  };
+  const evalBowlInY = (r: number): number => {
+    // inPts runs top->bottom; search from bottom (index 5) upward
+    for (let k = inPts.length - 1; k > 0; k--) {
+      const p0 = inPts[k];
+      const p1 = inPts[k - 1];
+      if (r <= p1.x) {
+        const t = Math.max(0, Math.min(1, (r - p0.x) / Math.max(1e-4, p1.x - p0.x)));
+        return bowlY + p0.y + (p1.y - p0.y) * t;
+      }
+    }
+    return bowlY + 1.45;
+  };
+
+  // Three Robust Western Zhou Hoof-Shaped Cabriole Legs (三蹄足 · 严格裁剪于鼎腹外壁夹层，绝不穿模入鼎内)
   const legPts = [
     new THREE.Vector2(0.0, 0.0),
-    new THREE.Vector2(0.22, 0.02), // flared hoof toe
-    new THREE.Vector2(0.21, 0.14),
-    new THREE.Vector2(0.15, 0.38),
-    new THREE.Vector2(0.19, 0.72),
-    new THREE.Vector2(0.28, 1.02), // thick sculpted animal-shoulder upper joint
-    new THREE.Vector2(0.22, 1.15),
+    new THREE.Vector2(0.21, 0.0), // flat hoof resting flush on plinth y=0.24
+    new THREE.Vector2(0.2, 0.14),
+    new THREE.Vector2(0.14, 0.36),
+    new THREE.Vector2(0.17, 0.64),
+    new THREE.Vector2(0.24, 0.92),
+    new THREE.Vector2(0.22, 1.12),
+    new THREE.Vector2(0.0, 1.14),
   ];
-  const legGeom = new THREE.LatheGeometry(legPts, 20);
   for (let i = 0; i < 3; i++) {
     const a = (i / 3) * Math.PI * 2 + Math.PI / 6;
+    const legGeom = new THREE.LatheGeometry(legPts, 24);
+    const mat4 = new THREE.Matrix4()
+      .makeTranslation(Math.cos(a) * 0.9, 0.24, Math.sin(a) * 0.9)
+      .multiply(new THREE.Matrix4().makeRotationX(Math.sin(a) * 0.08))
+      .multiply(new THREE.Matrix4().makeRotationZ(-Math.cos(a) * 0.08));
+    legGeom.applyMatrix4(mat4);
+
+    // Clamp every vertex strictly below inner bowl wall (zero interior clipping) while bonding cleanly to exterior belly
+    const pos = legGeom.attributes.position;
+    for (let vi = 0; vi < pos.count; vi++) {
+      const vx = pos.getX(vi);
+      const vy = pos.getY(vi);
+      const vz = pos.getZ(vi);
+      const r = Math.hypot(vx, vz);
+      const maxSafeY = Math.min(evalBowlExtY(r) + 0.035, evalBowlInY(r) - 0.06);
+      const clampedY = Math.max(0.24, Math.min(vy, maxSafeY));
+      pos.setY(vi, clampedY);
+    }
+    legGeom.computeVertexNormals();
+
     const leg = new THREE.Mesh(legGeom, bronzeExtMat);
-    leg.position.set(Math.cos(a) * 0.88, 0.22, Math.sin(a) * 0.88);
-    leg.rotation.z = -Math.cos(a) * 0.12;
-    leg.rotation.x = Math.sin(a) * 0.12;
     leg.castShadow = true;
+    leg.receiveShadow = true;
     root.add(leg);
   }
 
