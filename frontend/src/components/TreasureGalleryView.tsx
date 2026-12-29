@@ -584,7 +584,9 @@ function parseEnhancedTreasureGlb(
   buf: ArrayBuffer,
   targetHeight: number,
   aniso: number,
-  preset: "jade" | "agate"
+  preset: "jade" | "agate",
+  initialRotY: number,
+  backlightBoost: boolean
 ): Promise<THREE.Group> {
   return new Promise((resolve, reject) => {
     const loader = new GLTFLoader();
@@ -609,24 +611,33 @@ function parseEnhancedTreasureGlb(
             const mesh = child as THREE.Mesh;
             mesh.castShadow = true;
             mesh.receiveShadow = true;
-            const origMat = mesh.material as THREE.MeshStandardMaterial;
-            if (origMat && origMat.map) {
-              origMat.map.anisotropy = aniso;
-              origMat.map.colorSpace = THREE.SRGBColorSpace;
-              origMat.map.needsUpdate = true;
-              mesh.material = new THREE.MeshPhysicalMaterial({
-                map: origMat.map,
-                roughness: preset === "jade" ? 0.34 : 0.42,
-                metalness: preset === "jade" ? 0.02 : 0.07,
-                clearcoat: preset === "jade" ? 0.38 : 0.3,
-                clearcoatRoughness: preset === "jade" ? 0.24 : 0.28,
-                ior: preset === "jade" ? 1.66 : 1.54,
-                envMapIntensity: 0.46,
-              });
+            // Hunyuan3D-2 GLBs omit vertex NORMAL attribute; compute smooth normals so PBR lighting & map colors render vividly!
+            if (!mesh.geometry.getAttribute("normal")) {
+              mesh.geometry.computeVertexNormals();
+            }
+            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            for (const rawMat of mats) {
+              const mat = rawMat as THREE.MeshStandardMaterial;
+              if (!mat) continue;
+              mat.flatShading = false;
+              mat.color = new THREE.Color(0xffffff);
+              if (mat.map) {
+                mat.map.anisotropy = aniso;
+                mat.map.colorSpace = THREE.SRGBColorSpace;
+                mat.map.needsUpdate = true;
+                mat.emissive = new THREE.Color(0xffffff);
+                mat.emissiveMap = mat.map;
+                mat.emissiveIntensity = backlightBoost ? 0.2 : 0.12;
+              }
+              mat.roughness = preset === "jade" ? 0.36 : 0.42;
+              mat.metalness = preset === "jade" ? 0.04 : 0.12;
+              mat.envMapIntensity = 0.45;
+              mat.needsUpdate = true;
             }
           }
         });
         wrapper.add(root);
+        wrapper.rotation.y = initialRotY;
         resolve(wrapper);
       },
       (err) => reject(err)
@@ -708,15 +719,19 @@ export const TreasureGalleryView: React.FC<TreasureGalleryViewProps> = ({ onPerf
     controls.autoRotateSpeed = 1.1;
     controlsRef.current = controls;
 
-    // Museum Showcase Lighting Rig
-    const hemi = new THREE.HemisphereLight(0xfff4e0, 0x1e1416, lightMood === "warm" ? 0.65 : 0.52);
+    // Museum Showcase Lighting Rig (Balanced Front Key + Rim Backlight so real textures shine in full color)
+    const hemi = new THREE.HemisphereLight(0xfff6e8, 0x2a1d1f, lightMood === "warm" ? 0.95 : 0.88);
     scene.add(hemi);
+
+    const frontKey = new THREE.DirectionalLight(lightMood === "warm" ? 0xffe2b8 : 0xfffaf2, 1.55);
+    frontKey.position.set(2.5, 4.8, 6.5);
+    scene.add(frontKey);
 
     const keySpot = new THREE.SpotLight(
       lightMood === "warm" ? 0xffd79c : 0xfff8ec,
-      lightMood === "spotlight" ? 68 : 48,
+      lightMood === "spotlight" ? 56 : 40,
       26,
-      Math.PI * 0.28,
+      Math.PI * 0.3,
       0.55,
       1.35
     );
@@ -729,7 +744,7 @@ export const TreasureGalleryView: React.FC<TreasureGalleryViewProps> = ({ onPerf
     // Jade/Agate Translucent Rim Backlight (玉石透光背光!)
     const rimLight = new THREE.PointLight(
       lightMood === "backlight" ? 0xdfffe8 : lightMood === "warm" ? 0xffb35c : 0xcbd5ff,
-      lightMood === "backlight" ? 34 : 16,
+      lightMood === "backlight" ? 30 : 14,
       18,
       1.5
     );
@@ -737,7 +752,7 @@ export const TreasureGalleryView: React.FC<TreasureGalleryViewProps> = ({ onPerf
     scene.add(rimLight);
 
     // Soft Fill Light so shadow sides remain readable
-    const fillLight = new THREE.DirectionalLight(lightMood === "warm" ? 0xffc680 : 0xd8e6ff, 0.72);
+    const fillLight = new THREE.DirectionalLight(lightMood === "warm" ? 0xffc680 : 0xe2eeff, 0.85);
     fillLight.position.set(-5, 3, 4);
     scene.add(fillLight);
 
@@ -924,12 +939,15 @@ export const TreasureGalleryView: React.FC<TreasureGalleryViewProps> = ({ onPerf
       url: string,
       targetHeight: number,
       preset: "jade" | "agate",
+      initialRotY: number,
       posX: number,
       buildFallback: () => THREE.Group
     ) => {
       setLoadingMsg("正在加载台北故宫实景重建 3D 文物 (4.2万面)…");
       fetchTreasureGlbBuffer(url)
-        .then((buf) => parseEnhancedTreasureGlb(buf, targetHeight, aniso, preset))
+        .then((buf) =>
+          parseEnhancedTreasureGlb(buf, targetHeight, aniso, preset, initialRotY, lightMood === "backlight")
+        )
         .then((glbGroup) => {
           if (disposed) return;
           glbGroup.position.set(posX, 0, 0);
@@ -947,11 +965,11 @@ export const TreasureGalleryView: React.FC<TreasureGalleryViewProps> = ({ onPerf
 
     setLoadingMsg("");
     if (selected === "cabbage") {
-      mountPhotoGlbOrFallback("/precomputed/treasures/jadeite_cabbage.glb", 3.05, "jade", 0, () =>
+      mountPhotoGlbOrFallback("/precomputed/treasures/jadeite_cabbage.glb", 3.05, "jade", -Math.PI * 0.42, 0, () =>
         buildJadeiteCabbage(jadeLeafMat, jadeRootMat, insectMat, rosewoodMat, goldMat)
       );
     } else if (selected === "dongpo") {
-      mountPhotoGlbOrFallback("/precomputed/treasures/meat_shaped_stone.glb", 2.38, "agate", 0, () =>
+      mountPhotoGlbOrFallback("/precomputed/treasures/meat_shaped_stone.glb", 2.38, "agate", 0, 0, () =>
         buildDongpoPorkStone(dongpoRindMat, dongpoStrataMat, dongpoBottomMat, rosewoodMat, goldMat)
       );
     } else if (selected === "ding") {
@@ -959,10 +977,15 @@ export const TreasureGalleryView: React.FC<TreasureGalleryViewProps> = ({ onPerf
     } else if (selected === "meiping") {
       treasureContainer.add(buildBlueWhiteMeiping(porcelainMat, innerGlazeMat, rosewoodMat));
     } else {
-      mountPhotoGlbOrFallback("/precomputed/treasures/jadeite_cabbage.glb", 3.0, "jade", -4.35, () =>
-        buildJadeiteCabbage(jadeLeafMat, jadeRootMat, insectMat, rosewoodMat, goldMat)
+      mountPhotoGlbOrFallback(
+        "/precomputed/treasures/jadeite_cabbage.glb",
+        3.0,
+        "jade",
+        -Math.PI * 0.42,
+        -4.35,
+        () => buildJadeiteCabbage(jadeLeafMat, jadeRootMat, insectMat, rosewoodMat, goldMat)
       );
-      mountPhotoGlbOrFallback("/precomputed/treasures/meat_shaped_stone.glb", 2.25, "agate", -1.45, () =>
+      mountPhotoGlbOrFallback("/precomputed/treasures/meat_shaped_stone.glb", 2.25, "agate", 0, -1.45, () =>
         buildDongpoPorkStone(dongpoRindMat, dongpoStrataMat, dongpoBottomMat, rosewoodMat, goldMat)
       );
 
