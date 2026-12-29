@@ -1347,3 +1347,139 @@ export function makeImperialPlaqueTexture(titleTradZh: string, anisotropy: numbe
   }
   return tex;
 }
+
+// 10. 128x128 Delicate 6-Pointed Crystalline Snowflake Texture (透明柔边六角冰晶雪花贴图，绝无方块边缘)
+export function makeSnowflakeTexture(): THREE.CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = c.height = 128;
+  const ctx = c.getContext("2d")!;
+  const cx = 64;
+  const cy = 64;
+
+  // Soft feathery translucent crystal halo
+  const halo = ctx.createRadialGradient(cx, cy, 2, cx, cy, 56);
+  halo.addColorStop(0.0, "rgba(255, 255, 255, 0.92)");
+  halo.addColorStop(0.32, "rgba(235, 245, 255, 0.42)");
+  halo.addColorStop(0.7, "rgba(220, 236, 255, 0.1)");
+  halo.addColorStop(1.0, "rgba(220, 236, 255, 0.0)");
+  ctx.fillStyle = halo;
+  ctx.fillRect(0, 0, 128, 128);
+
+  // Crisp 6-fold dendritic crystal arms & side chevrons
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.94)";
+  ctx.lineCap = "round";
+  for (let i = 0; i < 6; i++) {
+    ctx.rotate(Math.PI / 3);
+    // Main crystal spine
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, -48);
+    ctx.stroke();
+
+    // Inner & outer dendritic side branches
+    ctx.lineWidth = 2.2;
+    for (const [yPos, len] of [
+      [-18, 12],
+      [-31, 15],
+      [-41, 9],
+    ] as const) {
+      ctx.beginPath();
+      ctx.moveTo(0, yPos);
+      ctx.lineTo(-len * 0.72, yPos - len * 0.65);
+      ctx.moveTo(0, yPos);
+      ctx.lineTo(len * 0.72, yPos - len * 0.65);
+      ctx.stroke();
+    }
+  }
+  // Tiny hexagonal core crystal
+  ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
+  ctx.beginPath();
+  ctx.arc(0, 0, 6.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// 11. 64x64 Soft Feathered Snow Flurry Puff Texture (远景细雪柔边团粒)
+export function makeSnowFlurryTexture(): THREE.CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = c.height = 64;
+  const ctx = c.getContext("2d")!;
+  const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 28);
+  g.addColorStop(0.0, "rgba(255, 255, 255, 0.95)");
+  g.addColorStop(0.42, "rgba(240, 248, 255, 0.55)");
+  g.addColorStop(0.78, "rgba(225, 238, 255, 0.14)");
+  g.addColorStop(1.0, "rgba(225, 238, 255, 0.0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// 12. 256x256 Organic Billowing Incense Smoke Wisp Texture (自然卷曲柔边青烟贴图)
+export function makeSmokeWispTexture(): THREE.CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const ctx = c.getContext("2d")!;
+
+  // Layered asymmetric soft cloud puffs so smoke curls organically when rotating & expanding
+  const puffs: Array<[number, number, number, number]> = [
+    [128, 128, 76, 0.32],
+    [102, 114, 64, 0.28],
+    [154, 120, 60, 0.26],
+    [120, 152, 58, 0.25],
+    [146, 150, 52, 0.22],
+    [118, 94, 48, 0.22],
+    [152, 98, 44, 0.18],
+    [92, 138, 46, 0.2],
+  ];
+  for (const [x, y, r, alpha] of puffs) {
+    const g = ctx.createRadialGradient(x, y, r * 0.08, x, y, r);
+    g.addColorStop(0.0, `rgba(245, 238, 224, ${alpha})`);
+    g.addColorStop(0.45, `rgba(226, 218, 205, ${alpha * 0.55})`);
+    g.addColorStop(0.8, `rgba(205, 200, 192, ${alpha * 0.14})`);
+    g.addColorStop(1.0, "rgba(200, 195, 190, 0.0)");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Soft circular edge mask ensuring 100% zero square clipping
+  ctx.globalCompositeOperation = "destination-in";
+  const mask = ctx.createRadialGradient(128, 128, 24, 128, 128, 122);
+  mask.addColorStop(0.0, "rgba(255,255,255,1)");
+  mask.addColorStop(0.7, "rgba(255,255,255,0.75)");
+  mask.addColorStop(1.0, "rgba(255,255,255,0)");
+  ctx.fillStyle = mask;
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.globalCompositeOperation = "source-over";
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// 13. 64x64 Soft Luminous Star Point Texture (柔边夜空星光)
+export function makeStarDotTexture(): THREE.CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = c.height = 64;
+  const ctx = c.getContext("2d")!;
+  const g = ctx.createRadialGradient(32, 32, 1, 32, 32, 30);
+  g.addColorStop(0.0, "rgba(255, 252, 230, 1.0)");
+  g.addColorStop(0.28, "rgba(254, 243, 199, 0.65)");
+  g.addColorStop(0.65, "rgba(254, 240, 180, 0.14)");
+  g.addColorStop(1.0, "rgba(254, 240, 180, 0.0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}

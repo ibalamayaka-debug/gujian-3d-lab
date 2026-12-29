@@ -18,6 +18,10 @@ import {
   makeLatticeDoorPbr,
   makePalaceLanternSilkPbr,
   makePalaceWallPbr,
+  makeSmokeWispTexture,
+  makeSnowFlurryTexture,
+  makeSnowflakeTexture,
+  makeStarDotTexture,
   makeVermilionTimberPbr,
 } from "./palaceTextures";
 
@@ -428,18 +432,30 @@ interface PalaceMaterials {
   lanternSilk: THREE.MeshStandardMaterial;
   tasselMat: THREE.MeshStandardMaterial;
   haloMat: THREE.SpriteMaterial;
+  smokeTex: THREE.CanvasTexture;
   pineMat: THREE.MeshStandardMaterial;
   barkMat: THREE.MeshStandardMaterial;
   plaqueTaihe: THREE.MeshStandardMaterial;
   plaqueQinian: THREE.MeshStandardMaterial;
 }
 
+interface SmokeWisp {
+  sprite: THREE.Sprite;
+  side: number;
+  age: number;
+  lifeSpeed: number;
+  rotSpeed: number;
+  swayPhase: number;
+  baseScale: number;
+  driftX: number;
+  driftZ: number;
+}
+
 interface AnimatedRefs {
   tassels: THREE.Group[];
   halos: THREE.Sprite[];
   lanternLights: THREE.PointLight[];
-  incensePos?: Float32Array;
-  incenseGeom?: THREE.BufferGeometry;
+  smokeWisps: SmokeWisp[];
 }
 
 function buildTaiheHallScene(root: THREE.Group, mats: PalaceMaterials, anim: AnimatedRefs) {
@@ -759,24 +775,35 @@ function buildTaiheHallScene(root: THREE.Group, mats: PalaceMaterials, anim: Ani
   sdNeedle.rotation.x = 0.72;
   root.add(sdNeedle);
 
-  // Subtle Drifting Incense Wisps rising from the 2 Bronze Cauldrons
-  const incCnt = 90;
-  const incPos = new Float32Array(incCnt * 3);
-  for (let i = 0; i < incCnt; i++) {
-    const side = i % 2 === 0 ? 1 : -1;
-    incPos[i * 3] = side * 9.8 + (Math.random() - 0.5) * 0.6;
-    incPos[i * 3 + 1] = 6.9 + Math.random() * 5.2;
-    incPos[i * 3 + 2] = 9.6 + (Math.random() - 0.5) * 0.6;
+  // Realistic Billowing Incense Smoke Wisps (柔边卷曲青烟精灵，逐层上升、旋转舒展并自然消散)
+  const wispPerCauldron = 28;
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < wispPerCauldron; i++) {
+      const mat = new THREE.SpriteMaterial({
+        map: mats.smokeTex,
+        color: 0xf0e4d0,
+        transparent: true,
+        opacity: 0.0,
+        depthWrite: false,
+      });
+      mat.rotation = Math.random() * Math.PI * 2;
+      const sprite = new THREE.Sprite(mat);
+      const age = i / wispPerCauldron;
+      sprite.position.set(side * 9.8, 6.95 + age * 6.8, 9.6);
+      root.add(sprite);
+      anim.smokeWisps.push({
+        sprite,
+        side,
+        age,
+        lifeSpeed: 0.11 + Math.random() * 0.045,
+        rotSpeed: (Math.random() - 0.5) * 0.55,
+        swayPhase: Math.random() * Math.PI * 2,
+        baseScale: 0.44 + Math.random() * 0.22,
+        driftX: (Math.random() - 0.35) * 0.9,
+        driftZ: (Math.random() - 0.5) * 0.65,
+      });
+    }
   }
-  const incGeom = new THREE.BufferGeometry();
-  incGeom.setAttribute("position", new THREE.BufferAttribute(incPos, 3));
-  const incPts = new THREE.Points(
-    incGeom,
-    new THREE.PointsMaterial({ color: 0xffe4b5, size: 0.42, transparent: true, opacity: 0.28, depthWrite: false })
-  );
-  root.add(incPts);
-  anim.incensePos = incPos;
-  anim.incenseGeom = incGeom;
 
   // 8. Distant Matte Crimson Palace Enclosure Walls (哑光红土宫墙 + 琉璃瓦墙顶)
   const wallBack = new THREE.Mesh(new THREE.BoxGeometry(122, 6.8, 2.4), mats.palaceWall);
@@ -1138,7 +1165,8 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
     scene.environment = envRT.texture;
     pmrem.dispose();
 
-    // Starfield for Lantern Night
+    // Starfield for Lantern Night (Soft Circular Glowing Star Points)
+    const starTex = makeStarDotTexture();
     if (weather === "lantern") {
       const starCnt = 900;
       const starPos = new Float32Array(starCnt * 3);
@@ -1152,7 +1180,21 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
       }
       const sg = new THREE.BufferGeometry();
       sg.setAttribute("position", new THREE.BufferAttribute(starPos, 3));
-      scene.add(new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xfef9c3, size: 1.4, sizeAttenuation: true })));
+      scene.add(
+        new THREE.Points(
+          sg,
+          new THREE.PointsMaterial({
+            map: starTex,
+            color: 0xfef9c3,
+            size: 2.2,
+            transparent: true,
+            opacity: 0.92,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+            sizeAttenuation: true,
+          })
+        )
+      );
     }
 
     // Main Lighting
@@ -1188,6 +1230,9 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
     const courtyardPbr = makeCourtyardFlagstonePbr(aniso);
     const lanternSilkPbr = makePalaceLanternSilkPbr(aniso);
     const haloTex = makeLanternHaloTexture();
+    const smokeTex = makeSmokeWispTexture();
+    const snowflakeTex = makeSnowflakeTexture();
+    const snowFlurryTex = makeSnowFlurryTexture();
 
     const isNight = weather === "lantern";
     const isDawnOrSnow = weather === "dawn" || weather === "snow";
@@ -1357,6 +1402,7 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       }),
+      smokeTex,
       pineMat: new THREE.MeshStandardMaterial({ color: 0x185230, roughness: 0.94, envMapIntensity: 0.12 }),
       barkMat: new THREE.MeshStandardMaterial({ color: 0x452f22, roughness: 0.96, envMapIntensity: 0.1 }),
       plaqueTaihe: new THREE.MeshStandardMaterial({
@@ -1373,7 +1419,7 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
       }),
     };
 
-    const animRefs: AnimatedRefs = { tassels: [], halos: [], lanternLights: [] };
+    const animRefs: AnimatedRefs = { tassels: [], halos: [], lanternLights: [], smokeWisps: [] };
     const monumentGroup = new THREE.Group();
     scene.add(monumentGroup);
     if (monument === "taihe") {
@@ -1382,22 +1428,39 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
       buildQinianHallScene(monumentGroup, mats, animRefs);
     }
 
-    // Animated Snowfall Particles
-    const snowCnt = 2200;
-    const snowPos = new Float32Array(snowCnt * 3);
-    for (let i = 0; i < snowCnt; i++) {
-      snowPos[i * 3] = (Math.random() - 0.5) * 125;
-      snowPos[i * 3 + 1] = Math.random() * 48;
-      snowPos[i * 3 + 2] = (Math.random() - 0.5) * 125;
-    }
-    const snowGeom = new THREE.BufferGeometry();
-    snowGeom.setAttribute("position", new THREE.BufferAttribute(snowPos, 3));
-    const snowPts = new THREE.Points(
-      snowGeom,
-      new THREE.PointsMaterial({ color: 0xffffff, size: 0.32, transparent: true, opacity: 0.85 })
-    );
-    snowPts.visible = weather === "snow";
-    scene.add(snowPts);
+    // Realistic Multi-Layer Crystalline & Flurry Snowfall (六角冰晶雪花 + 远景柔边细雪，双层随风飘旋)
+    const makeSnowLayer = (cnt: number, tex: THREE.CanvasTexture, size: number, opacity: number) => {
+      const pos = new Float32Array(cnt * 3);
+      const speeds = new Float32Array(cnt);
+      const phases = new Float32Array(cnt);
+      for (let i = 0; i < cnt; i++) {
+        pos[i * 3] = (Math.random() - 0.5) * 128;
+        pos[i * 3 + 1] = Math.random() * 48;
+        pos[i * 3 + 2] = (Math.random() - 0.5) * 128;
+        speeds[i] = 0.72 + Math.random() * 0.65;
+        phases[i] = Math.random() * Math.PI * 2;
+      }
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+      const pts = new THREE.Points(
+        geom,
+        new THREE.PointsMaterial({
+          map: tex,
+          color: 0xffffff,
+          size,
+          transparent: true,
+          opacity,
+          depthWrite: false,
+          alphaTest: 0.02,
+          sizeAttenuation: true,
+        })
+      );
+      pts.visible = weather === "snow";
+      scene.add(pts);
+      return { pts, geom, pos, speeds, phases, cnt };
+    };
+    const snowCrystal = makeSnowLayer(1100, snowflakeTex, 0.58, 0.92);
+    const snowFlurry = makeSnowLayer(1400, snowFlurryTex, 0.28, 0.74);
 
     // Apply Atmosphere Lighting & Fog
     if (weather === "dawn") {
@@ -1504,31 +1567,56 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
         }
       }
 
-      // Drifting incense smoke wisps
-      if (animRefs.incensePos && animRefs.incenseGeom) {
-        const arr = animRefs.incensePos;
-        for (let i = 0; i < arr.length / 3; i++) {
-          arr[i * 3 + 1] += dt * 0.65;
-          arr[i * 3] += Math.sin(tSec * 1.2 + i) * dt * 0.12;
-          if (arr[i * 3 + 1] > 12.2) {
-            const side = i % 2 === 0 ? 1 : -1;
-            arr[i * 3] = side * 9.8 + (Math.random() - 0.5) * 0.4;
-            arr[i * 3 + 1] = 6.95;
-            arr[i * 3 + 2] = 9.6 + (Math.random() - 0.5) * 0.4;
-          }
-        }
-        animRefs.incenseGeom.attributes.position.needsUpdate = true;
+      // Billowing, rotating, expanding & softly dissolving incense smoke wisps
+      const smokePeakOpacity = isNight ? 0.22 : isDawnOrSnow ? 0.3 : 0.34;
+      for (let i = 0; i < animRefs.smokeWisps.length; i++) {
+        const w = animRefs.smokeWisps[i];
+        w.age += dt * w.lifeSpeed;
+        if (w.age >= 1.0) w.age -= 1.0;
+
+        const rise = w.age * 7.4;
+        const spread = Math.pow(w.age, 1.25);
+        const swayX = Math.sin(tSec * 0.95 + w.swayPhase + w.age * 3.8) * (0.28 + spread * 0.85);
+        const swayZ = Math.cos(tSec * 0.8 + w.swayPhase + w.age * 3.2) * (0.2 + spread * 0.65);
+
+        w.sprite.position.set(
+          w.side * 9.8 + w.driftX * spread + swayX,
+          6.92 + rise,
+          9.6 + w.driftZ * spread + swayZ
+        );
+
+        const sc = w.baseScale * (0.75 + w.age * 4.4);
+        w.sprite.scale.set(sc, sc * 1.08, 1);
+
+        const mat = w.sprite.material as THREE.SpriteMaterial;
+        mat.rotation += w.rotSpeed * dt;
+        // Smooth fade-in at cauldron mouth and silky dissolve at top
+        const fadeIn = Math.min(1, w.age / 0.14);
+        const fadeOut = Math.pow(Math.max(0, 1 - w.age), 1.35);
+        mat.opacity = smokePeakOpacity * fadeIn * fadeOut;
       }
 
-      // Falling snow
-      if (snowPts.visible) {
-        const arr = snowGeom.attributes.position.array as Float32Array;
-        for (let i = 0; i < snowCnt; i++) {
-          arr[i * 3 + 1] -= dt * 4.2;
-          arr[i * 3] += Math.sin(tSec + i) * dt * 0.65;
-          if (arr[i * 3 + 1] < 0) arr[i * 3 + 1] = 46;
+      // Swirling realistic crystalline + flurry snowfall
+      if (snowCrystal.pts.visible) {
+        for (const [layer, fallRate, windAmp] of [
+          [snowCrystal, 2.85, 0.95] as const,
+          [snowFlurry, 3.6, 1.35] as const,
+        ]) {
+          const arr = layer.pos;
+          for (let i = 0; i < layer.cnt; i++) {
+            const ph = layer.phases[i];
+            const sp = layer.speeds[i];
+            arr[i * 3 + 1] -= dt * fallRate * sp;
+            arr[i * 3] += (Math.sin(tSec * 0.9 + ph) * windAmp + 0.35) * dt;
+            arr[i * 3 + 2] += Math.cos(tSec * 0.75 + ph * 1.3) * windAmp * 0.65 * dt;
+            if (arr[i * 3 + 1] < 0) {
+              arr[i * 3 + 1] = 46 + Math.random() * 2;
+              arr[i * 3] = (Math.random() - 0.5) * 128;
+              arr[i * 3 + 2] = (Math.random() - 0.5) * 128;
+            }
+          }
+          layer.geom.attributes.position.needsUpdate = true;
         }
-        snowGeom.attributes.position.needsUpdate = true;
       }
 
       if (fpModeRef.current) {
