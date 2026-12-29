@@ -2,6 +2,7 @@ import * as THREE from "three";
 
 export interface PbrTextureSet {
   map: THREE.CanvasTexture;
+  normalMap?: THREE.CanvasTexture;
   bumpMap?: THREE.CanvasTexture;
   roughnessMap?: THREE.CanvasTexture;
   emissiveMap?: THREE.CanvasTexture;
@@ -19,84 +20,436 @@ function finalizeTex(
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
   tex.anisotropy = anisotropy;
-  if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
+  tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.needsUpdate = true;
   return tex;
 }
 
-// 1. 1024x1024 Glazed Imperial Roof Tiles (琉璃筒瓦 + 勾头瓦当 + 真实凹凸法线质感)
+// Convert a grayscale height canvas into a crisp tangent-space RGB Normal Map
+function heightToNormalCanvas(heightCanvas: HTMLCanvasElement, strength = 2.8): HTMLCanvasElement {
+  const w = heightCanvas.width;
+  const h = heightCanvas.height;
+  const hCtx = heightCanvas.getContext("2d")!;
+  const src = hCtx.getImageData(0, 0, w, h).data;
+
+  const outCanvas = document.createElement("canvas");
+  outCanvas.width = w;
+  outCanvas.height = h;
+  const outCtx = outCanvas.getContext("2d")!;
+  const outImg = outCtx.createImageData(w, h);
+  const dst = outImg.data;
+
+  const sample = (x: number, y: number): number => {
+    const xx = (x + w) % w;
+    const yy = (y + h) % h;
+    return src[(yy * w + xx) * 4] / 255;
+  };
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const tl = sample(x - 1, y - 1);
+      const t = sample(x, y - 1);
+      const tr = sample(x + 1, y - 1);
+      const l = sample(x - 1, y);
+      const r = sample(x + 1, y);
+      const bl = sample(x - 1, y + 1);
+      const b = sample(x, y + 1);
+      const br = sample(x + 1, y + 1);
+
+      const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength;
+      const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength;
+      const dz = 1.0;
+      const invLen = 1.0 / Math.hypot(dx, dy, dz);
+
+      const idx = (y * w + x) * 4;
+      dst[idx] = Math.round((-dx * invLen * 0.5 + 0.5) * 255);
+      dst[idx + 1] = Math.round((dy * invLen * 0.5 + 0.5) * 255);
+      dst[idx + 2] = Math.round((dz * invLen * 0.5 + 0.5) * 255);
+      dst[idx + 3] = 255;
+    }
+  }
+  outCtx.putImageData(outImg, 0, 0);
+  return outCanvas;
+}
+
+// Deterministic pseudo-random helper for repeatable procedural grain
+function hash2(x: number, y: number): number {
+  const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+  return n - Math.floor(n);
+}
+
+// 1. 1024x1024 Authentic Weathered Imperial Roof Tiles (古建琉璃筒瓦 + 板瓦瓦沟 + 搭接瓦缝 + 积灰哑光粗糙度 + 法线贴图)
 export function makeImperialTilePbr(
   palette: "gold" | "azure",
   anisotropy: number,
-  repX = 14,
-  repY = 6
+  repX = 1,
+  repY = 1
 ): PbrTextureSet {
   const W = 1024;
   const H = 1024;
   const cCol = document.createElement("canvas");
-  const cBump = document.createElement("canvas");
-  cCol.width = cBump.width = W;
-  cCol.height = cBump.height = H;
+  const cHeight = document.createElement("canvas");
+  const cRough = document.createElement("canvas");
+  cCol.width = cHeight.width = cRough.width = W;
+  cCol.height = cHeight.height = cRough.height = H;
   const ctx = cCol.getContext("2d")!;
-  const btx = cBump.getContext("2d")!;
+  const htx = cHeight.getContext("2d")!;
+  const rtx = cRough.getContext("2d")!;
 
+  // Rich antique mineral ceramic palette (less neon/plastic, more historical weathered kiln glaze)
   const pal =
     palette === "gold"
-      ? { base: "#dfa010", hi: "#fef08a", mid: "#eab308", dark: "#784804", groove: "#452402" }
-      : { base: "#1d4ed8", hi: "#93c5fd", mid: "#2563eb", dark: "#172554", groove: "#0c1638" };
+      ? {
+          panDark: "#6a4107",
+          panMid: "#9c6810",
+          tubDark: "#825108",
+          tubMid: "#c78e16",
+          tubCrown: "#e3b23c",
+          groove: "#2c1803",
+          dust: "rgba(95, 76, 52, 0.24)",
+        }
+      : {
+          panDark: "#10214a",
+          panMid: "#1a3573",
+          tubDark: "#142a60",
+          tubMid: "#224696",
+          tubCrown: "#3b66bd",
+          groove: "#070f24",
+          dust: "rgba(72, 82, 98, 0.24)",
+        };
 
-  ctx.fillStyle = pal.base;
+  ctx.fillStyle = pal.panMid;
   ctx.fillRect(0, 0, W, H);
-  btx.fillStyle = "#404040";
-  btx.fillRect(0, 0, W, H);
+  htx.fillStyle = "#505050";
+  htx.fillRect(0, 0, W, H);
+  // Roughness: bright white (240) = very matte/dusty, mid-gray (150) = soft aged ceramic satin
+  rtx.fillStyle = "#d8d8d8";
+  rtx.fillRect(0, 0, W, H);
 
-  const colW = 32; // 32 tubular tiles across 1024px
-  for (let x = 0; x < W; x += colW) {
-    // Concave pan tile (板瓦) + Convex tubular tile (筒瓦)
-    const g = ctx.createLinearGradient(x, 0, x + colW, 0);
-    g.addColorStop(0.0, pal.groove);
-    g.addColorStop(0.18, pal.dark);
-    g.addColorStop(0.45, pal.hi);
-    g.addColorStop(0.68, pal.mid);
-    g.addColorStop(0.88, pal.dark);
-    g.addColorStop(1.0, pal.groove);
-    ctx.fillStyle = g;
-    ctx.fillRect(x, 0, colW, H);
+  // 16 distinct wide pan-tile + tubular-tile columns per 1024px (64px per tile pitch -> ultra crisp ribs!)
+  const pitch = 64;
+  for (let x = 0; x < W; x += pitch) {
+    // Left half (0..28): Concave Pan Tile (板瓦瓦沟)
+    const panGrad = ctx.createLinearGradient(x, 0, x + 28, 0);
+    panGrad.addColorStop(0.0, pal.groove);
+    panGrad.addColorStop(0.22, pal.panDark);
+    panGrad.addColorStop(0.5, pal.panMid);
+    panGrad.addColorStop(0.82, pal.panDark);
+    panGrad.addColorStop(1.0, pal.groove);
+    ctx.fillStyle = panGrad;
+    ctx.fillRect(x, 0, 28, H);
 
-    const bg = btx.createLinearGradient(x, 0, x + colW, 0);
-    bg.addColorStop(0.0, "#101010");
-    bg.addColorStop(0.25, "#707070");
-    bg.addColorStop(0.5, "#ffffff");
-    bg.addColorStop(0.75, "#707070");
-    bg.addColorStop(1.0, "#101010");
-    btx.fillStyle = bg;
-    btx.fillRect(x, 0, colW, H);
+    const panH = htx.createLinearGradient(x, 0, x + 28, 0);
+    panH.addColorStop(0.0, "#181818");
+    panH.addColorStop(0.5, "#424242");
+    panH.addColorStop(1.0, "#181818");
+    htx.fillStyle = panH;
+    htx.fillRect(x, 0, 28, H);
+
+    // Pan valleys accumulate dust -> very matte (roughness ~0.88 - 0.96)
+    rtx.fillStyle = "#e8e8e8";
+    rtx.fillRect(x, 0, 28, H);
+
+    // Right half (28..64): Raised Semicircular Tubular Tile (凸起筒瓦)
+    const tx = x + 28;
+    const tw = 36;
+    const tubGrad = ctx.createLinearGradient(tx, 0, tx + tw, 0);
+    tubGrad.addColorStop(0.0, pal.groove);
+    tubGrad.addColorStop(0.14, pal.tubDark);
+    tubGrad.addColorStop(0.45, pal.tubCrown);
+    tubGrad.addColorStop(0.68, pal.tubMid);
+    tubGrad.addColorStop(0.88, pal.tubDark);
+    tubGrad.addColorStop(1.0, pal.groove);
+    ctx.fillStyle = tubGrad;
+    ctx.fillRect(tx, 0, tw, H);
+
+    const tubH = htx.createLinearGradient(tx, 0, tx + tw, 0);
+    tubH.addColorStop(0.0, "#101010");
+    tubH.addColorStop(0.18, "#888888");
+    tubH.addColorStop(0.5, "#ffffff");
+    tubH.addColorStop(0.82, "#888888");
+    tubH.addColorStop(1.0, "#101010");
+    htx.fillStyle = tubH;
+    htx.fillRect(tx, 0, tw, H);
+
+    // Tubular tile crown has gentle antique ceramic satin (0.58-0.70), edges matte (0.88)
+    const tubR = rtx.createLinearGradient(tx, 0, tx + tw, 0);
+    tubR.addColorStop(0.0, "#f2f2f2");
+    tubR.addColorStop(0.25, "#c4c4c4");
+    tubR.addColorStop(0.5, "#9c9c9c");
+    tubR.addColorStop(0.75, "#c4c4c4");
+    tubR.addColorStop(1.0, "#f2f2f2");
+    rtx.fillStyle = tubR;
+    rtx.fillRect(tx, 0, tw, H);
   }
 
-  // Overlapping horizontal tile segments + subtle ceramic kiln variation
+  // Overlapping horizontal tile courses (瓦片叠压台阶与暗影缝隙)
   const rowH = 64;
-  for (let y = 0; y < H; y += rowH) {
-    ctx.fillStyle = "rgba(0,0,0,0.34)";
-    ctx.fillRect(0, y, W, 4);
-    ctx.fillStyle = "rgba(255,255,255,0.22)";
-    ctx.fillRect(0, y + 4, W, 3);
+  for (let row = 0; row < H / rowH; row++) {
+    const y = row * rowH;
 
-    btx.fillStyle = "#080808";
-    btx.fillRect(0, y, W, 5);
-    btx.fillStyle = "#e8e8e8";
-    btx.fillRect(0, y + 5, W, 4);
+    // Deep dark overlap shadow under each tile lip
+    ctx.fillStyle = "rgba(10, 6, 2, 0.62)";
+    ctx.fillRect(0, y, W, 7);
+    // Subtle sunlit top lip highlight below the overlap shadow
+    ctx.fillStyle = "rgba(255, 240, 200, 0.14)";
+    ctx.fillRect(0, y + 7, W, 3);
+    // Slight ramp shading from top to bottom of each tile piece
+    const tileSlope = ctx.createLinearGradient(0, y + 7, 0, y + rowH);
+    tileSlope.addColorStop(0, "rgba(0,0,0,0.16)");
+    tileSlope.addColorStop(0.3, "rgba(0,0,0,0.0)");
+    tileSlope.addColorStop(1, "rgba(255,255,255,0.07)");
+    ctx.fillStyle = tileSlope;
+    ctx.fillRect(0, y + 7, W, rowH - 7);
 
-    // Subtle tile-to-tile glaze variation
-    for (let x = 0; x < W; x += colW) {
-      const tint = ((x * 19 + y * 37) % 17) - 8;
-      ctx.fillStyle = tint > 0 ? `rgba(255,255,255,${tint * 0.008})` : `rgba(0,0,0,${-tint * 0.01})`;
-      ctx.fillRect(x, y + 4, colW, rowH - 4);
+    // Strong stepped height drop at each overlap joint so normalMap catches real light
+    htx.fillStyle = "#080808";
+    htx.fillRect(0, y, W, 7);
+    htx.fillStyle = "#d8d8d8";
+    htx.fillRect(0, y + 7, W, 4);
+
+    // Overlap seam is matte dust/mortar
+    rtx.fillStyle = "#f5f5f5";
+    rtx.fillRect(0, y, W, 10);
+
+    // Individual tile kiln firing variation & weathered dust patches
+    for (let col = 0; col < W / pitch; col++) {
+      const x = col * pitch;
+      const rnd = hash2(col * 3.1, row * 7.3);
+      const delta = (rnd - 0.5) * 0.24;
+      ctx.fillStyle =
+        delta > 0 ? `rgba(255,244,210,${delta * 0.45})` : `rgba(25,18,10,${-delta * 0.85})`;
+      ctx.fillRect(x, y + 7, pitch, rowH - 7);
+
+      // Occasional weathered dusty/patina tile
+      if (rnd > 0.72) {
+        ctx.fillStyle = pal.dust;
+        ctx.fillRect(x, y + 7, pitch, rowH - 7);
+        rtx.fillStyle = "rgba(240,240,240,0.55)";
+        rtx.fillRect(x, y + 7, pitch, rowH - 7);
+      }
     }
   }
 
+  // Fine ceramic kiln micro-grain & age speckles so surface never looks digitally smooth
+  for (let i = 0; i < 6500; i++) {
+    const gx = Math.floor(hash2(i, 1.7) * W);
+    const gy = Math.floor(hash2(i, 9.3) * H);
+    const sz = 1 + (i % 3);
+    ctx.fillStyle = i % 2 === 0 ? "rgba(20,14,8,0.09)" : "rgba(245,235,215,0.06)";
+    ctx.fillRect(gx, gy, sz, sz);
+    rtx.fillStyle = i % 2 === 0 ? "rgba(245,245,245,0.18)" : "rgba(180,180,180,0.12)";
+    rtx.fillRect(gx, gy, sz + 1, sz + 1);
+  }
+
+  const cNormal = heightToNormalCanvas(cHeight, 3.4);
+
   return {
     map: finalizeTex(cCol, repX, repY, anisotropy, true),
-    bumpMap: finalizeTex(cBump, repX, repY, anisotropy, false),
+    normalMap: finalizeTex(cNormal, repX, repY, anisotropy, false),
+    roughnessMap: finalizeTex(cRough, repX, repY, anisotropy, false),
+  };
+}
+
+// 1b. 1024x1024 Aged Matte Vermilion Timber Pillar Texture (古建大红漆木柱 · 木纹纤维 + 披麻挂灰微肌理 + 岁月陈旧哑光)
+export function makeVermilionTimberPbr(anisotropy: number, repX = 2, repY = 2): PbrTextureSet {
+  const W = 1024;
+  const H = 1024;
+  const cCol = document.createElement("canvas");
+  const cHeight = document.createElement("canvas");
+  const cRough = document.createElement("canvas");
+  cCol.width = cHeight.width = cRough.width = W;
+  cCol.height = cHeight.height = cRough.height = H;
+  const ctx = cCol.getContext("2d")!;
+  const htx = cHeight.getContext("2d")!;
+  const rtx = cRough.getContext("2d")!;
+
+  // Authentic aged cinnabar-ochre mineral red base (deeper, warmer, not glossy plastic red)
+  const baseGrad = ctx.createLinearGradient(0, 0, 0, H);
+  baseGrad.addColorStop(0.0, "#7c1d18");
+  baseGrad.addColorStop(0.5, "#8c221c");
+  baseGrad.addColorStop(0.88, "#7b1c17");
+  baseGrad.addColorStop(1.0, "#5e1512"); // subtle base patina near stone plinth
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  htx.fillStyle = "#808080";
+  htx.fillRect(0, 0, W, H);
+  // Matte-satin aged lacquer: roughness ~0.76 - 0.90 (never shiny!)
+  rtx.fillStyle = "#d2d2d2";
+  rtx.fillRect(0, 0, W, H);
+
+  // Subtle vertical wood fiber grain & hand-brushed lacquer strokes
+  for (let x = 0; x < W; x += 2) {
+    const r = hash2(x, 4.1);
+    const alpha = 0.04 + r * 0.08;
+    ctx.fillStyle = r > 0.5 ? `rgba(48, 8, 6, ${alpha})` : `rgba(175, 62, 46, ${alpha * 0.7})`;
+    ctx.fillRect(x, 0, 2, H);
+
+    const hv = Math.round(114 + r * 28);
+    htx.fillStyle = `rgb(${hv},${hv},${hv})`;
+    htx.fillRect(x, 0, 2, H);
+
+    const rv = Math.round(196 + r * 44);
+    rtx.fillStyle = `rgb(${rv},${rv},${rv})`;
+    rtx.fillRect(x, 0, 2, H);
+  }
+
+  // Fine vertical timber seasoning hairline cracks & antique lacquer craquelure
+  for (let i = 0; i < 42; i++) {
+    const cx = Math.floor(hash2(i, 12.7) * W);
+    const cy = Math.floor(hash2(i, 23.4) * H);
+    const len = 120 + Math.floor(hash2(i, 31.2) * 340);
+    ctx.strokeStyle = "rgba(42, 8, 6, 0.32)";
+    ctx.lineWidth = 1.5;
+    htx.strokeStyle = "#303030";
+    htx.lineWidth = 2;
+    rtx.strokeStyle = "#f4f4f4";
+    rtx.lineWidth = 3;
+    for (const target of [ctx, htx, rtx]) {
+      target.beginPath();
+      target.moveTo(cx, cy);
+      target.lineTo(cx + (hash2(i, 55.1) - 0.5) * 8, cy + len);
+      target.stroke();
+    }
+  }
+
+  // Subtle linen-cloth primer weave & chalky dust mottling (披麻挂灰)
+  for (let i = 0; i < 5500; i++) {
+    const px = Math.floor(hash2(i, 2.3) * W);
+    const py = Math.floor(hash2(i, 8.9) * H);
+    const w = 2 + (i % 5);
+    const h = 2 + ((i * 3) % 7);
+    ctx.fillStyle = i % 3 === 0 ? "rgba(38,10,8,0.08)" : "rgba(190,85,68,0.05)";
+    ctx.fillRect(px, py, w, h);
+    htx.fillStyle = i % 2 === 0 ? "rgba(155,155,155,0.22)" : "rgba(95,95,95,0.22)";
+    htx.fillRect(px, py, w, h);
+  }
+
+  const cNormal = heightToNormalCanvas(cHeight, 1.8);
+
+  return {
+    map: finalizeTex(cCol, repX, repY, anisotropy, true),
+    normalMap: finalizeTex(cNormal, repX, repY, anisotropy, false),
+    roughnessMap: finalizeTex(cRough, repX, repY, anisotropy, false),
+  };
+}
+
+// 1c. 1024x1024 Matte Crimson Palace Plaster & Masonry Wall Texture (故宫红土灰泥哑光宫墙 · 隐约砖缝 + 抹灰肌理 + 雨痕)
+export function makePalaceWallPbr(anisotropy: number, repX = 4, repY = 1): PbrTextureSet {
+  const W = 1024;
+  const H = 1024;
+  const cCol = document.createElement("canvas");
+  const cHeight = document.createElement("canvas");
+  const cRough = document.createElement("canvas");
+  cCol.width = cHeight.width = cRough.width = W;
+  cCol.height = cHeight.height = cRough.height = H;
+  const ctx = cCol.getContext("2d")!;
+  const htx = cHeight.getContext("2d")!;
+  const rtx = cRough.getContext("2d")!;
+
+  // Chalky imperial iron-oxide red ochre plaster (红土子哑光墙面)
+  ctx.fillStyle = "#8a2720";
+  ctx.fillRect(0, 0, W, H);
+  htx.fillStyle = "#808080";
+  htx.fillRect(0, 0, W, H);
+  // Very matte mineral plaster: roughness ~0.86 - 0.98
+  rtx.fillStyle = "#ececec";
+  rtx.fillRect(0, 0, W, H);
+
+  // Subtle weathered plaster patches & lime-wash tonal mottling
+  for (let i = 0; i < 180; i++) {
+    const px = hash2(i, 3.3) * W;
+    const py = hash2(i, 6.7) * H;
+    const rad = 32 + hash2(i, 11.1) * 90;
+    const g = ctx.createRadialGradient(px, py, 4, px, py, rad);
+    const dark = i % 2 === 0;
+    g.addColorStop(0, dark ? "rgba(68, 16, 12, 0.14)" : "rgba(176, 78, 62, 0.11)");
+    g.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(px - rad, py - rad, rad * 2, rad * 2);
+
+    const hg = htx.createRadialGradient(px, py, 4, px, py, rad);
+    hg.addColorStop(0, dark ? "rgba(105,105,105,0.25)" : "rgba(150,150,150,0.25)");
+    hg.addColorStop(1, "rgba(128,128,128,0)");
+    htx.fillStyle = hg;
+    htx.fillRect(px - rad, py - rad, rad * 2, rad * 2);
+  }
+
+  // Very subtle ghosting of underlying imperial brick courses beneath the red plaster
+  const brickH = 64;
+  const brickW = 160;
+  for (let y = 0; y < H; y += brickH) {
+    ctx.fillStyle = "rgba(52, 14, 10, 0.11)";
+    ctx.fillRect(0, y, W, 3);
+    htx.fillStyle = "rgba(85, 85, 85, 0.35)";
+    htx.fillRect(0, y, W, 4);
+    const off = ((y / brickH) % 2) * (brickW * 0.5);
+    for (let x = -brickW; x < W + brickW; x += brickW) {
+      ctx.fillStyle = "rgba(52, 14, 10, 0.08)";
+      ctx.fillRect(x + off, y, 3, brickH);
+      htx.fillStyle = "rgba(90, 90, 90, 0.3)";
+      htx.fillRect(x + off, y, 4, brickH);
+    }
+  }
+
+  // Subtle top eave shadow & bottom damp weathering gradient
+  const weatherGrad = ctx.createLinearGradient(0, 0, 0, H);
+  weatherGrad.addColorStop(0.0, "rgba(38, 10, 8, 0.24)");
+  weatherGrad.addColorStop(0.16, "rgba(0, 0, 0, 0)");
+  weatherGrad.addColorStop(0.82, "rgba(0, 0, 0, 0)");
+  weatherGrad.addColorStop(1.0, "rgba(42, 22, 18, 0.28)");
+  ctx.fillStyle = weatherGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Fine sand-plaster grain across entire surface
+  for (let i = 0; i < 9000; i++) {
+    const gx = Math.floor(hash2(i, 5.1) * W);
+    const gy = Math.floor(hash2(i, 19.7) * H);
+    const sz = 1 + (i % 3);
+    ctx.fillStyle = i % 2 === 0 ? "rgba(45,12,10,0.09)" : "rgba(215,130,110,0.06)";
+    ctx.fillRect(gx, gy, sz, sz);
+    htx.fillStyle = i % 2 === 0 ? "rgba(165,165,165,0.28)" : "rgba(92,92,92,0.28)";
+    htx.fillRect(gx, gy, sz, sz);
+  }
+
+  const cNormal = heightToNormalCanvas(cHeight, 2.0);
+
+  return {
+    map: finalizeTex(cCol, repX, repY, anisotropy, true),
+    normalMap: finalizeTex(cNormal, repX, repY, anisotropy, false),
+    roughnessMap: finalizeTex(cRough, repX, repY, anisotropy, false),
+  };
+}
+
+// 1d. 512x512 Aged Dark Rosewood Timber Texture (老紫檀/楠木哑光木纹)
+export function makeDarkWoodPbr(anisotropy: number): PbrTextureSet {
+  const W = 512;
+  const H = 512;
+  const cCol = document.createElement("canvas");
+  const cHeight = document.createElement("canvas");
+  cCol.width = cHeight.width = W;
+  cCol.height = cHeight.height = H;
+  const ctx = cCol.getContext("2d")!;
+  const htx = cHeight.getContext("2d")!;
+
+  ctx.fillStyle = "#3c1713";
+  ctx.fillRect(0, 0, W, H);
+  htx.fillStyle = "#808080";
+  htx.fillRect(0, 0, W, H);
+
+  for (let x = 0; x < W; x += 2) {
+    const r = hash2(x, 8.2);
+    ctx.fillStyle = r > 0.5 ? `rgba(22, 6, 4, ${0.15 + r * 0.18})` : `rgba(92, 42, 30, ${0.1 + r * 0.14})`;
+    ctx.fillRect(x, 0, 2, H);
+    const hv = Math.round(108 + r * 40);
+    htx.fillStyle = `rgb(${hv},${hv},${hv})`;
+    htx.fillRect(x, 0, 2, H);
+  }
+
+  return {
+    map: finalizeTex(cCol, 2, 2, anisotropy, true),
+    normalMap: finalizeTex(heightToNormalCanvas(cHeight, 1.8), 2, 2, anisotropy, false),
   };
 }
 
@@ -111,24 +464,24 @@ export function makeHexiPolychromePbr(anisotropy: number): PbrTextureSet {
   const ctx = cCol.getContext("2d")!;
   const btx = cBump.getContext("2d")!;
 
-  // Rich mineral malachite green & lapis blue base (青绿底色)
-  ctx.fillStyle = "#0b5e55";
+  // Rich mineral malachite green & lapis blue base (青绿矿物颜料底色)
+  ctx.fillStyle = "#0d574f";
   ctx.fillRect(0, 0, W, H);
   btx.fillStyle = "#606060";
   btx.fillRect(0, 0, W, H);
 
   // Top & bottom vermilion-gold trim beams
-  ctx.fillStyle = "#8a1818";
+  ctx.fillStyle = "#7c1a16";
   ctx.fillRect(0, 0, W, 42);
   ctx.fillRect(0, H - 42, W, 42);
 
   // Central Royal Lapis Blue Cartouche Panel (枋心)
-  ctx.fillStyle = "#123474";
+  ctx.fillStyle = "#13326b";
   ctx.fillRect(0, 56, W, H - 112);
 
   // Gold-leaf framing fillets (沥粉贴金边线)
   const drawGoldLine = (y: number, lw: number) => {
-    ctx.fillStyle = "#facc15";
+    ctx.fillStyle = "#e6b822";
     ctx.fillRect(0, y, W, lw);
     btx.fillStyle = "#ffffff";
     btx.fillRect(0, y, W, lw);
@@ -141,28 +494,25 @@ export function makeHexiPolychromePbr(anisotropy: number): PbrTextureSet {
   // Repeating Imperial Dragon & Auspicious Cloud Medallions (和玺龙纹藻头)
   const segW = 256;
   for (let x = 0; x < W; x += segW) {
-    // Alternating turquoise & lapis panels
-    ctx.fillStyle = (x / segW) % 2 === 0 ? "#0e6b5e" : "#153b82";
+    ctx.fillStyle = (x / segW) % 2 === 0 ? "#0f6156" : "#163876";
     ctx.fillRect(x + 14, 78, segW - 28, H - 156);
 
-    // Ornate double gold bracket frame
-    ctx.strokeStyle = "#fde047";
+    ctx.strokeStyle = "#ecc538";
     ctx.lineWidth = 7;
     ctx.strokeRect(x + 18, 84, segW - 36, H - 168);
     btx.strokeStyle = "#ffffff";
     btx.lineWidth = 7;
     btx.strokeRect(x + 18, 84, segW - 36, H - 168);
 
-    // Stylized Golden Dragon Coil & Flaming Pearl (金龙戏珠纹)
     const cx = x + segW * 0.5;
     const cy = H * 0.5;
-    ctx.strokeStyle = "#facc15";
+    ctx.strokeStyle = "#e8bd2e";
     ctx.lineWidth = 10;
     ctx.beginPath();
     ctx.arc(cx, cy, 74, 0.25, Math.PI * 1.85);
     ctx.stroke();
 
-    ctx.strokeStyle = "#fef08a";
+    ctx.strokeStyle = "#f7dc7a";
     ctx.lineWidth = 5;
     ctx.beginPath();
     ctx.arc(cx - 56, cy - 22, 26, 0, Math.PI * 1.6);
@@ -171,17 +521,15 @@ export function makeHexiPolychromePbr(anisotropy: number): PbrTextureSet {
     ctx.arc(cx + 56, cy + 22, 26, Math.PI, Math.PI * 2.6);
     ctx.stroke();
 
-    // Central crimson-gold flaming pearl
     const pg = ctx.createRadialGradient(cx, cy, 4, cx, cy, 24);
-    pg.addColorStop(0, "#fef9c3");
-    pg.addColorStop(0.5, "#f59e0b");
-    pg.addColorStop(1, "#b91c1c");
+    pg.addColorStop(0, "#fef3c7");
+    pg.addColorStop(0.5, "#d97706");
+    pg.addColorStop(1, "#991b1b");
     ctx.fillStyle = pg;
     ctx.beginPath();
     ctx.arc(cx, cy, 22, 0, Math.PI * 2);
     ctx.fill();
 
-    // Raised gold relief on bump map
     btx.strokeStyle = "#f0f0f0";
     btx.lineWidth = 10;
     btx.beginPath();
@@ -191,7 +539,7 @@ export function makeHexiPolychromePbr(anisotropy: number): PbrTextureSet {
 
   return {
     map: finalizeTex(cCol, 4, 1, anisotropy, true),
-    bumpMap: finalizeTex(cBump, 4, 1, anisotropy, false),
+    normalMap: finalizeTex(heightToNormalCanvas(cBump, 2.0), 4, 1, anisotropy, false),
   };
 }
 
@@ -208,36 +556,32 @@ export function makeLatticeDoorPbr(anisotropy: number, repX = 6): PbrTextureSet 
   const btx = cBump.getContext("2d")!;
   const etx = cEmis.getContext("2d")!;
 
-  ctx.fillStyle = "#7a1414";
+  ctx.fillStyle = "#6c1512";
   ctx.fillRect(0, 0, W, H);
   btx.fillStyle = "#a0a0a0";
   btx.fillRect(0, 0, W, H);
   etx.fillStyle = "#000000";
   etx.fillRect(0, 0, W, H);
 
-  // Two tall imperial door leaves per 1024px tile
   for (let leaf = 0; leaf < 2; leaf++) {
     const ox = leaf * 512;
-    // Outer vermilion stile & rail frame
-    ctx.fillStyle = "#991b1b";
+    ctx.fillStyle = "#821a16";
     ctx.fillRect(ox + 12, 12, 488, 1000);
-    ctx.strokeStyle = "#5c0f0f";
+    ctx.strokeStyle = "#4d0e0c";
     ctx.lineWidth = 10;
     ctx.strokeRect(ox + 12, 12, 488, 1000);
 
-    // Upper window lattice translucent warm silk-paper panel (隔心)
     const wx = ox + 46;
     const wy = 46;
     const ww = 420;
     const wh = 610;
     const paperGrad = ctx.createLinearGradient(wx, wy, wx, wy + wh);
-    paperGrad.addColorStop(0, "#f5d796");
-    paperGrad.addColorStop(0.5, "#e6b963");
-    paperGrad.addColorStop(1, "#c89038");
+    paperGrad.addColorStop(0, "#ebd094");
+    paperGrad.addColorStop(0.5, "#ddb262");
+    paperGrad.addColorStop(1, "#be8938");
     ctx.fillStyle = paperGrad;
     ctx.fillRect(wx, wy, ww, wh);
 
-    // Warm golden candlelight glow from inside the hall on emissive map
     const emGrad = etx.createRadialGradient(wx + ww / 2, wy + wh * 0.55, 20, wx + ww / 2, wy + wh * 0.55, 320);
     emGrad.addColorStop(0, "#ffb84d");
     emGrad.addColorStop(0.65, "#c26214");
@@ -248,7 +592,6 @@ export function makeLatticeDoorPbr(anisotropy: number, repX = 6): PbrTextureSet 
     btx.fillStyle = "#303030";
     btx.fillRect(wx, wy, ww, wh);
 
-    // Intricate 三交六椀菱花 (Imperial hexagonal-star gold-vermilion lattice)
     ctx.save();
     ctx.beginPath();
     ctx.rect(wx, wy, ww, wh);
@@ -259,7 +602,7 @@ export function makeLatticeDoorPbr(anisotropy: number, repX = 6): PbrTextureSet 
     etx.clip();
 
     const step = 42;
-    ctx.strokeStyle = "#8c1717";
+    ctx.strokeStyle = "#7a1814";
     ctx.lineWidth = 6;
     btx.strokeStyle = "#f2f2f2";
     btx.lineWidth = 6;
@@ -267,7 +610,6 @@ export function makeLatticeDoorPbr(anisotropy: number, repX = 6): PbrTextureSet 
     etx.lineWidth = 7;
 
     for (let x = wx - wh; x < wx + ww + wh; x += step) {
-      // +60 deg & -60 deg diagonals + horizontals
       for (const targetCtx of [ctx, btx, etx]) {
         targetCtx.beginPath();
         targetCtx.moveTo(x, wy);
@@ -285,8 +627,7 @@ export function makeLatticeDoorPbr(anisotropy: number, repX = 6): PbrTextureSet 
         targetCtx.stroke();
       }
     }
-    // Gold intersection rosettes
-    ctx.fillStyle = "#facc15";
+    ctx.fillStyle = "#e6b822";
     for (let y = wy + 18; y < wy + wh; y += step * 0.86) {
       for (let x = wx + 20; x < wx + ww; x += step) {
         ctx.beginPath();
@@ -297,23 +638,21 @@ export function makeLatticeDoorPbr(anisotropy: number, repX = 6): PbrTextureSet 
     ctx.restore();
     etx.restore();
 
-    // Lower carved skirt panel (裙板) with gilded relief border & golden dragon medallion
-    ctx.fillStyle = "#8a1616";
+    ctx.fillStyle = "#781713";
     ctx.fillRect(wx, 686, ww, 286);
-    ctx.strokeStyle = "#eab308";
+    ctx.strokeStyle = "#d9a31c";
     ctx.lineWidth = 8;
     ctx.strokeRect(wx + 14, 700, ww - 28, 258);
-    ctx.strokeStyle = "#fde047";
+    ctx.strokeStyle = "#f2cf58";
     ctx.lineWidth = 3;
     ctx.strokeRect(wx + 28, 714, ww - 56, 230);
 
-    // Gilded bronze door ring handle (鎏金铺首)
     const rx = ox + (leaf === 0 ? 430 : 82);
-    ctx.fillStyle = "#facc15";
+    ctx.fillStyle = "#e8be2c";
     ctx.beginPath();
     ctx.arc(rx, 748, 20, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = "#92400e";
+    ctx.strokeStyle = "#78350f";
     ctx.lineWidth = 4;
     ctx.stroke();
 
@@ -324,12 +663,12 @@ export function makeLatticeDoorPbr(anisotropy: number, repX = 6): PbrTextureSet 
 
   return {
     map: finalizeTex(cCol, repX, 1, anisotropy, true),
-    bumpMap: finalizeTex(cBump, repX, 1, anisotropy, false),
+    normalMap: finalizeTex(heightToNormalCanvas(cBump, 2.2), repX, 1, anisotropy, false),
     emissiveMap: finalizeTex(cEmis, repX, 1, anisotropy, true),
   };
 }
 
-// 4. 1024x1024 Carved White Marble + Relief Cloud Railing (汉白玉石纹 + 浮雕)
+// 4. 1024x1024 Carved Weathered White Marble (汉白玉哑光石纹 + 雕刻石缝)
 export function makeCarvedMarblePbr(anisotropy: number, repX = 6, repY = 3): PbrTextureSet {
   const W = 1024;
   const H = 1024;
@@ -340,41 +679,47 @@ export function makeCarvedMarblePbr(anisotropy: number, repX = 6, repY = 3): Pbr
   const ctx = cCol.getContext("2d")!;
   const btx = cBump.getContext("2d")!;
 
-  ctx.fillStyle = "#efede7";
+  ctx.fillStyle = "#e6e2d8";
   ctx.fillRect(0, 0, W, H);
   btx.fillStyle = "#888888";
   btx.fillRect(0, 0, W, H);
 
-  // Subtle natural marble veining
   for (let i = 0; i < 420; i++) {
-    ctx.strokeStyle = i % 3 === 0 ? "rgba(176,172,164,0.18)" : "rgba(255,255,255,0.32)";
+    ctx.strokeStyle = i % 3 === 0 ? "rgba(164,158,148,0.22)" : "rgba(255,252,245,0.28)";
     ctx.lineWidth = 1.5 + (i % 3);
-    const x0 = ((i * 197) % W);
-    const y0 = ((i * 313) % H);
+    const x0 = (i * 197) % W;
+    const y0 = (i * 313) % H;
     ctx.beginPath();
     ctx.moveTo(x0, y0);
     ctx.bezierCurveTo(x0 + 60, y0 + 30, x0 + 120, y0 - 40, x0 + 190, y0 + 45);
     ctx.stroke();
   }
 
-  // Carved ashlar stone block joints + relief molding trim
+  // Fine weathered stone grain
+  for (let i = 0; i < 4500; i++) {
+    const gx = Math.floor(hash2(i, 4.7) * W);
+    const gy = Math.floor(hash2(i, 13.1) * H);
+    ctx.fillStyle = i % 2 === 0 ? "rgba(110,104,95,0.08)" : "rgba(255,255,255,0.08)";
+    ctx.fillRect(gx, gy, 2, 2);
+  }
+
   for (let y = 0; y < H; y += 128) {
-    ctx.fillStyle = "rgba(130,124,114,0.32)";
+    ctx.fillStyle = "rgba(112,106,96,0.36)";
     ctx.fillRect(0, y, W, 3);
-    btx.fillStyle = "#282828";
+    btx.fillStyle = "#222222";
     btx.fillRect(0, y, W, 4);
     const shift = ((y / 128) % 2) * 128;
     for (let x = shift; x < W; x += 256) {
-      ctx.fillStyle = "rgba(130,124,114,0.24)";
+      ctx.fillStyle = "rgba(112,106,96,0.26)";
       ctx.fillRect(x, y, 3, 128);
-      btx.fillStyle = "#383838";
+      btx.fillStyle = "#323232";
       btx.fillRect(x, y, 4, 128);
     }
   }
 
   return {
     map: finalizeTex(cCol, repX, repY, anisotropy, true),
-    bumpMap: finalizeTex(cBump, repX, repY, anisotropy, false),
+    normalMap: finalizeTex(heightToNormalCanvas(cBump, 2.2), repX, repY, anisotropy, false),
   };
 }
 
@@ -389,24 +734,22 @@ export function makeDragonRampPbr(anisotropy: number): PbrTextureSet {
   const ctx = cCol.getContext("2d")!;
   const btx = cBump.getContext("2d")!;
 
-  ctx.fillStyle = "#eeece5";
+  ctx.fillStyle = "#e5e1d7";
   ctx.fillRect(0, 0, W, H);
   btx.fillStyle = "#686868";
   btx.fillRect(0, 0, W, H);
 
-  // Outer carved scroll border (卷草边饰)
-  ctx.strokeStyle = "#b8b2a5";
+  ctx.strokeStyle = "#b0a99a";
   ctx.lineWidth = 28;
   ctx.strokeRect(24, 24, W - 48, H - 48);
   btx.strokeStyle = "#ffffff";
   btx.lineWidth = 28;
   btx.strokeRect(24, 24, W - 48, H - 48);
 
-  // Carved sea waves at bottom (海水江崖)
   for (let row = 0; row < 4; row++) {
     const y = H - 80 - row * 48;
     for (let x = 70; x < W - 70; x += 72) {
-      ctx.strokeStyle = "#c2bcb0";
+      ctx.strokeStyle = "#b8b0a2";
       ctx.lineWidth = 8;
       ctx.beginPath();
       ctx.arc(x, y, 34, Math.PI, 0);
@@ -419,11 +762,10 @@ export function makeDragonRampPbr(anisotropy: number): PbrTextureSet {
     }
   }
 
-  // Central Coiling Carved Clouds & Dragons (云龙浮雕)
   for (let i = 0; i < 3; i++) {
     const cy = 220 + i * 235;
     for (const target of [
-      { c: ctx, col: "#bbb5a8", w: 18 },
+      { c: ctx, col: "#b4ac9d", w: 18 },
       { c: btx, col: "#ffffff", w: 22 },
     ]) {
       target.c.strokeStyle = target.col;
@@ -432,7 +774,6 @@ export function makeDragonRampPbr(anisotropy: number): PbrTextureSet {
       target.c.moveTo(180, cy + 40);
       target.c.bezierCurveTo(320, cy - 110, 700, cy + 110, 844, cy - 40);
       target.c.stroke();
-      // Flaming pearl
       target.c.fillStyle = target.col;
       target.c.beginPath();
       target.c.arc(W / 2, cy, 34, 0, Math.PI * 2);
@@ -442,7 +783,7 @@ export function makeDragonRampPbr(anisotropy: number): PbrTextureSet {
 
   return {
     map: finalizeTex(cCol, 1, 1, anisotropy, true),
-    bumpMap: finalizeTex(cBump, 1, 1, anisotropy, false),
+    normalMap: finalizeTex(heightToNormalCanvas(cBump, 2.8), 1, 1, anisotropy, false),
   };
 }
 
@@ -457,7 +798,7 @@ export function makeCourtyardFlagstonePbr(anisotropy: number): PbrTextureSet {
   const ctx = cCol.getContext("2d")!;
   const btx = cBump.getContext("2d")!;
 
-  ctx.fillStyle = "#5f5649";
+  ctx.fillStyle = "#544c41";
   ctx.fillRect(0, 0, W, H);
   btx.fillStyle = "#181818";
   btx.fillRect(0, 0, W, H);
@@ -467,12 +808,11 @@ export function makeCourtyardFlagstonePbr(anisotropy: number): PbrTextureSet {
     const off = ((y / step) % 2) * (step / 2);
     for (let x = -step; x < W + step; x += step) {
       const hash = Math.abs((x * 31 + y * 97) % 31);
-      const base = 138 + hash;
+      const base = 132 + hash;
       ctx.fillStyle = `rgb(${base}, ${base - 13}, ${base - 29})`;
       ctx.fillRect(x + off + 3, y + 3, step - 6, step - 6);
 
-      // Subtle weathered highlight inside each stone
-      ctx.fillStyle = "rgba(255,248,232,0.06)";
+      ctx.fillStyle = "rgba(255,248,232,0.05)";
       ctx.fillRect(x + off + 5, y + 5, step - 10, 6);
 
       btx.fillStyle = `rgb(${175 + (hash % 35)}, ${175 + (hash % 35)}, ${175 + (hash % 35)})`;
@@ -482,7 +822,7 @@ export function makeCourtyardFlagstonePbr(anisotropy: number): PbrTextureSet {
 
   return {
     map: finalizeTex(cCol, 24, 24, anisotropy, true),
-    bumpMap: finalizeTex(cBump, 24, 24, anisotropy, false),
+    normalMap: finalizeTex(heightToNormalCanvas(cBump, 2.2), 24, 24, anisotropy, false),
   };
 }
 
@@ -497,7 +837,6 @@ export function makePalaceLanternSilkPbr(anisotropy: number): PbrTextureSet {
   const ctx = cCol.getContext("2d")!;
   const etx = cEmis.getContext("2d")!;
 
-  // Warm crimson-amber silk gradient (bright hot candle core in center, rich crimson toward edges)
   const g = ctx.createRadialGradient(W / 2, H / 2, 24, W / 2, H / 2, W * 0.56);
   g.addColorStop(0.0, "#fff7d6");
   g.addColorStop(0.28, "#fbbf24");
@@ -514,29 +853,24 @@ export function makePalaceLanternSilkPbr(anisotropy: number): PbrTextureSet {
   etx.fillStyle = eg;
   etx.fillRect(0, 0, W, H);
 
-  // Subtle woven silk vertical ribs
   for (let x = 0; x < W; x += 12) {
     ctx.fillStyle = "rgba(80, 10, 10, 0.14)";
     ctx.fillRect(x, 0, 2, H);
   }
 
-  // Carved dark rosewood hexagonal ribs & top/bottom ornate filigree frames (红木雕花灯框)
   const panels = 6;
   const pw = W / panels;
   for (let i = 0; i < panels; i++) {
     const px = i * pw;
-    // Vertical carved dark wood ribs (blocks light on emissive map!)
     ctx.fillStyle = "#3b0c0c";
     ctx.fillRect(px, 0, 9, H);
     etx.fillStyle = "#080202";
     etx.fillRect(px, 0, 9, H);
 
-    // Gold inlay trim inside each silk panel
     ctx.strokeStyle = "#fde047";
     ctx.lineWidth = 3;
     ctx.strokeRect(px + 14, 34, pw - 22, H - 68);
 
-    // Auspicious cloud corner brackets + central emblem
     const cx = px + pw * 0.5 + 3;
     const cy = H * 0.5;
     ctx.strokeStyle = "#991b1b";
@@ -552,7 +886,6 @@ export function makePalaceLanternSilkPbr(anisotropy: number): PbrTextureSet {
     ctx.fillText(i % 2 === 0 ? "福" : "寿", cx, cy + 2);
   }
 
-  // Top & bottom carved wooden collar bands
   ctx.fillStyle = "#3b0c0c";
   ctx.fillRect(0, 0, W, 28);
   ctx.fillRect(0, H - 28, W, 28);
@@ -590,22 +923,19 @@ export function makeImperialPlaqueTexture(titleZh: string, anisotropy: number): 
   c.height = 256;
   const ctx = c.getContext("2d")!;
 
-  // Gilded dragon outer frame
-  ctx.fillStyle = "#eab308";
+  ctx.fillStyle = "#d9a21b";
   ctx.fillRect(0, 0, 512, 256);
-  ctx.strokeStyle = "#fef08a";
+  ctx.strokeStyle = "#f5d76e";
   ctx.lineWidth = 8;
   ctx.strokeRect(10, 10, 492, 236);
 
-  // Deep imperial lapis-blue interior
   ctx.fillStyle = "#10285c";
   ctx.fillRect(28, 28, 456, 200);
-  ctx.strokeStyle = "#facc15";
+  ctx.strokeStyle = "#e8bc28";
   ctx.lineWidth = 4;
   ctx.strokeRect(36, 36, 440, 184);
 
-  // Gold calligraphy
-  ctx.fillStyle = "#fde047";
+  ctx.fillStyle = "#f8db64";
   ctx.shadowColor = "rgba(0,0,0,0.65)";
   ctx.shadowBlur = 8;
   ctx.font = 'bold 94px "Noto Serif SC", "Songti SC", Georgia, serif';

@@ -6,6 +6,7 @@ import type { GameMonument, LivePerfStats, WeatherMood } from "../types";
 import {
   makeCarvedMarblePbr,
   makeCourtyardFlagstonePbr,
+  makeDarkWoodPbr,
   makeDragonRampPbr,
   makeHexiPolychromePbr,
   makeImperialPlaqueTexture,
@@ -13,53 +14,209 @@ import {
   makeLanternHaloTexture,
   makeLatticeDoorPbr,
   makePalaceLanternSilkPbr,
+  makePalaceWallPbr,
+  makeVermilionTimberPbr,
 } from "./palaceTextures";
 
 interface GamePalaceViewProps {
   onPerf: (stats: LivePerfStats) => void;
 }
 
-// Custom Curved Chinese Hip Roof Geometry (凹曲重檐庑殿顶 + 飞檐翘角!)
-function createCurvedHipRoofGeometry(
+// Continuous curved hip roof elevation (举折凹曲 + 飞檐翘角)
+function evalHipRoofY(
+  x: number,
+  z: number,
+  wx: number,
+  wz: number,
+  height: number,
+  ridgeX: number
+): number {
+  const u = x / (wx * 0.5);
+  const v = z / (wz * 0.5);
+  const rxNorm = ridgeX / Math.max(wx, 0.01);
+  const dxRidge = Math.max(0, Math.abs(u) - rxNorm) / Math.max(1 - rxNorm, 0.01);
+  const s = Math.min(1, Math.max(dxRidge, Math.abs(v)));
+  const cornerLift = 0.92 * Math.pow(Math.abs(u), 3.1) * Math.pow(Math.abs(v), 3.1);
+  return height * Math.pow(1 - s, 1.38) + cornerLift;
+}
+
+// Raised tubular-tile (筒瓦) profile matching makeImperialTilePbr (0..0.44 concave pan, 0.44..1.0 raised tube peaking at 0.72)
+function tileRibOffset(coord: number, pitch: number, depth = 0.085): number {
+  const frac = (((coord / pitch) % 1) + 1) % 1;
+  if (frac < 0.44) {
+    return -depth * 0.18 * Math.sin((frac / 0.44) * Math.PI);
+  }
+  const t = (frac - 0.44) / 0.56;
+  return depth * Math.pow(Math.sin(t * Math.PI), 0.75);
+}
+
+// Custom 4-Slope Corrugated Chinese Hip Roof Group (四坡顺水铺瓦 + 实体3D瓦垄起伏 + 垂脊 + 檐口瓦当)
+function createCurvedHipRoofGroup(
   wx: number,
   wz: number,
   height: number,
   ridgeX: number,
-  segX = 48,
-  segZ = 32
-): THREE.BufferGeometry {
-  const geom = new THREE.PlaneGeometry(wx, wz, segX, segZ);
-  geom.rotateX(-Math.PI / 2);
-  const pos = geom.attributes.position;
-  const rxNorm = ridgeX / Math.max(wx, 0.01);
+  roofMat: THREE.MeshStandardMaterial,
+  ridgeMat: THREE.MeshStandardMaterial,
+  tilePitch = 0.56
+): THREE.Group {
+  const group = new THREE.Group();
+  const halfW = wx * 0.5;
+  const halfD = wz * 0.5;
+  const halfR = ridgeX * 0.5;
+  const tileLen = 0.56;
+  const slopeLenFB = Math.hypot(halfD, height);
+  const slopeLenLR = Math.hypot(halfW - halfR, height);
 
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const z = pos.getZ(i);
-    const u = x / (wx * 0.5);
-    const v = z / (wz * 0.5);
-    const dxRidge = Math.max(0, Math.abs(u) - rxNorm) / Math.max(1 - rxNorm, 0.01);
-    const s = Math.max(dxRidge, Math.abs(v));
-    // Concave downward sweep (举折) + dramatic upturned corner eaves (飞檐翘角)
-    const cornerLift = 0.95 * Math.pow(Math.abs(u), 3.1) * Math.pow(Math.abs(v), 3.1);
-    const y = height * Math.pow(1 - s, 1.38) + cornerLift;
-    pos.setY(i, y);
+  // Helper to build one trapezoidal/triangular slope mesh with downhill-aligned UVs & 3D tile ribs
+  const buildSlopeMesh = (
+    segAlong: number,
+    segDown: number,
+    evalXZ: (a: number, s: number) => { x: number; z: number; tileCoord: number; slopeDist: number; edgeDist: number }
+  ) => {
+    const verts: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+
+    for (let j = 0; j <= segDown; j++) {
+      const s = j / segDown; // 0 = ridge, 1 = eave
+      for (let i = 0; i <= segAlong; i++) {
+        const a = i / segAlong; // 0..1 across slope
+        const { x, z, tileCoord, slopeDist, edgeDist } = evalXZ(a, s);
+        const edgeFade = Math.min(1, edgeDist / 0.55) * Math.min(1, s / 0.08);
+        const ribY = tileRibOffset(tileCoord, tilePitch, 0.09) * edgeFade;
+        // Subtle horizontal tile-course stair step along slope
+        const stepFrac = (((slopeDist / tileLen) % 1) + 1) % 1;
+        const stepY = (1 - stepFrac) * 0.022 * edgeFade;
+        const y = evalHipRoofY(x, z, wx, wz, height, ridgeX) + ribY + stepY;
+
+        verts.push(x, y, z);
+        // 16 tiles across UV=1 and 16 courses down UV=1 in makeImperialTilePbr
+        uvs.push(tileCoord / (tilePitch * 16), slopeDist / (tileLen * 16));
+      }
+    }
+
+    const rowStride = segAlong + 1;
+    for (let j = 0; j < segDown; j++) {
+      for (let i = 0; i < segAlong; i++) {
+        const a = j * rowStride + i;
+        const b = a + 1;
+        const c = a + rowStride;
+        const d = c + 1;
+        indices.push(a, c, b, b, c, d);
+      }
+    }
+
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
+    geom.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+    geom.setIndex(indices);
+    geom.computeVertexNormals();
+
+    const mesh = new THREE.Mesh(geom, roofMat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    return mesh;
+  };
+
+  const segFB = Math.min(260, Math.max(96, Math.round((wx / tilePitch) * 3.5)));
+  const segLR = Math.min(160, Math.max(64, Math.round((wz / tilePitch) * 3.5)));
+  const segDown = 14;
+
+  // Front (+Z) & Back (-Z) slopes
+  for (const sz of [1, -1]) {
+    const mesh = buildSlopeMesh(segFB, segDown, (a, s) => {
+      const spanX = halfR + (halfW - halfR) * s;
+      const x = sz > 0 ? -spanX + a * 2 * spanX : spanX - a * 2 * spanX;
+      const z = sz * halfD * s;
+      const edgeDist = spanX - Math.abs(x);
+      return { x, z, tileCoord: x, slopeDist: s * slopeLenFB, edgeDist };
+    });
+    group.add(mesh);
   }
-  geom.computeVertexNormals();
-  return geom;
+
+  // Right (+X) & Left (-X) slopes
+  for (const sx of [1, -1]) {
+    const mesh = buildSlopeMesh(segLR, segDown, (a, s) => {
+      const spanZ = Math.max(0.02, halfD * s);
+      const z = sx > 0 ? spanZ - a * 2 * spanZ : -spanZ + a * 2 * spanZ;
+      const x = sx * (halfR + (halfW - halfR) * s);
+      const edgeDist = spanZ - Math.abs(z);
+      return { x, z, tileCoord: z, slopeDist: s * slopeLenLR, edgeDist };
+    });
+    group.add(mesh);
+  }
+
+  // 4 Physical Curved Diagonal Hip Ridges (实体垂脊 / 戗脊)
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const pts: THREE.Vector3[] = [];
+      for (let k = 0; k <= 16; k++) {
+        const s = k / 16;
+        const x = sx * (halfR + (halfW - halfR) * s);
+        const z = sz * halfD * s;
+        const y = evalHipRoofY(x, z, wx, wz, height, ridgeX) + 0.14;
+        pts.push(new THREE.Vector3(x, y, z));
+      }
+      const curve = new THREE.CatmullRomCurve3(pts);
+      const hipMesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 18, 0.17, 7, false), ridgeMat);
+      hipMesh.castShadow = true;
+      group.add(hipMesh);
+    }
+  }
+
+  // Instanced 3D Glazed Round Eave-End Tile Caps (檐口筒瓦勾头瓦当) around all 4 eaves
+  const capData: Array<{ x: number; y: number; z: number; rotY: number }> = [];
+  const startX = Math.floor((-halfW + 0.45) / tilePitch) * tilePitch + 0.72 * tilePitch;
+  for (let x = startX; x <= halfW - 0.45; x += tilePitch) {
+    for (const sz of [1, -1]) {
+      const y = evalHipRoofY(x, sz * halfD, wx, wz, height, ridgeX) + 0.04;
+      capData.push({ x, y, z: sz * (halfD + 0.04), rotY: sz > 0 ? 0 : Math.PI });
+    }
+  }
+  const startZ = Math.floor((-halfD + 0.45) / tilePitch) * tilePitch + 0.72 * tilePitch;
+  for (let z = startZ; z <= halfD - 0.45; z += tilePitch) {
+    for (const sx of [1, -1]) {
+      const y = evalHipRoofY(sx * halfW, z, wx, wz, height, ridgeX) + 0.04;
+      capData.push({ x: sx * (halfW + 0.04), y, z, rotY: sx > 0 ? Math.PI / 2 : -Math.PI / 2 });
+    }
+  }
+
+  const capGeom = new THREE.CylinderGeometry(0.145, 0.145, 0.22, 10);
+  capGeom.rotateX(Math.PI / 2);
+  const instCaps = new THREE.InstancedMesh(capGeom, ridgeMat, capData.length);
+  const dummy = new THREE.Object3D();
+  capData.forEach((c, i) => {
+    dummy.position.set(c.x, c.y, c.z);
+    dummy.rotation.set(0.28, c.rotY, 0);
+    dummy.updateMatrix();
+    instCaps.setMatrixAt(i, dummy.matrix);
+  });
+  group.add(instCaps);
+
+  return group;
 }
 
-// Custom Curved Conical Roof Geometry for Temple of Heaven (凹曲攒尖顶)
-function createCurvedConeRoofGeometry(
+// Custom Curved Conical Corrugated Roof Group for Temple of Heaven (实体瓦垄攒尖顶 + 圆形檐口瓦当)
+function createCurvedConeRoofGroup(
   rBot: number,
   rTop: number,
   height: number,
-  segR = 64,
-  segH = 18
-): THREE.BufferGeometry {
+  roofMat: THREE.MeshStandardMaterial,
+  ridgeMat: THREE.MeshStandardMaterial,
+  numRibs = 96
+): THREE.Group {
+  const group = new THREE.Group();
+  const segR = numRibs * 4;
+  const segH = 14;
   const geom = new THREE.CylinderGeometry(rTop, rBot, height, segR, segH, true);
   geom.translate(0, height * 0.5, 0);
   const pos = geom.attributes.position;
+  const uv = geom.attributes.uv;
+  const slopeLen = Math.hypot(rBot - rTop, height);
+  const tileRepeatsX = numRibs / 16;
+  const tileRepeatsY = Math.max(0.5, slopeLen / (0.56 * 16));
+
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const y = pos.getY(i);
@@ -68,14 +225,44 @@ function createCurvedConeRoofGeometry(
     const rOrig = Math.hypot(x, z);
     const curve = 1.0 - 0.17 * Math.sin(t * Math.PI);
     const eaveFlare = (1 - t) * (1 - t) * 0.48;
+    const uOrig = uv.getX(i);
+    const rib = tileRibOffset(uOrig * numRibs, 1.0, 0.085) * (0.4 + 0.6 * (1 - t));
+
     if (rOrig > 1e-4) {
-      pos.setX(i, x * curve);
-      pos.setZ(i, z * curve);
+      const rNew = rOrig * curve + rib * 0.65;
+      pos.setX(i, (x / rOrig) * rNew);
+      pos.setZ(i, (z / rOrig) * rNew);
     }
-    pos.setY(i, y + eaveFlare);
+    pos.setY(i, y + eaveFlare + rib * 0.72);
+    uv.setXY(i, uOrig * tileRepeatsX, (1 - t) * tileRepeatsY);
   }
   geom.computeVertexNormals();
-  return geom;
+
+  const coneMesh = new THREE.Mesh(geom, roofMat);
+  coneMesh.castShadow = true;
+  coneMesh.receiveShadow = true;
+  group.add(coneMesh);
+
+  // Instanced 3D Round Eave-End Tile Caps (圆形檐口瓦当)
+  const capGeom = new THREE.CylinderGeometry(0.13, 0.13, 0.22, 10);
+  capGeom.rotateX(Math.PI / 2);
+  const instCaps = new THREE.InstancedMesh(capGeom, ridgeMat, numRibs);
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < numRibs; i++) {
+    // Match cylinder UV theta convention
+    const u = (i + 0.72) / numRibs;
+    const theta = u * Math.PI * 2;
+    const rCap = rBot + 0.06;
+    const cx = Math.sin(theta) * rCap;
+    const cz = Math.cos(theta) * rCap;
+    dummy.position.set(cx, 0.48, cz);
+    dummy.rotation.set(0.26, theta, 0);
+    dummy.updateMatrix();
+    instCaps.setMatrixAt(i, dummy.matrix);
+  }
+  group.add(instCaps);
+
+  return group;
 }
 
 // Handcrafted Multi-Part Hexagonal Imperial Silk Palace Lantern (精细六角红木宫灯 + 绢纱透光 + 流苏摆动 + 光晕)
@@ -185,10 +372,13 @@ function createCourtyardLampPost(
 interface PalaceMaterials {
   marble: THREE.MeshStandardMaterial;
   dragonRamp: THREE.MeshStandardMaterial;
-  vermilion: THREE.MeshStandardMaterial;
+  vermilionPillar: THREE.MeshStandardMaterial;
+  palaceWall: THREE.MeshStandardMaterial;
   darkWood: THREE.MeshStandardMaterial;
   goldRoof: THREE.MeshStandardMaterial;
+  goldRidge: THREE.MeshStandardMaterial;
   azureRoof: THREE.MeshStandardMaterial;
+  azureRidge: THREE.MeshStandardMaterial;
   hexi: THREE.MeshStandardMaterial;
   door: THREE.MeshStandardMaterial;
   goldMetal: THREE.MeshStandardMaterial;
@@ -364,7 +554,7 @@ function buildTaiheHallScene(root: THREE.Group, mats: PalaceMaterials, anim: Ani
     colPositions.push(new THREE.Vector3(-15.6, floorY + 3.92, z));
     colPositions.push(new THREE.Vector3(15.6, floorY + 3.92, z));
   }
-  const instCols = new THREE.InstancedMesh(colGeom, mats.vermilion, colPositions.length);
+  const instCols = new THREE.InstancedMesh(colGeom, mats.vermilionPillar, colPositions.length);
   const instPlinths = new THREE.InstancedMesh(plinthGeom, mats.marble, colPositions.length);
   colPositions.forEach((p, i) => {
     dummy.position.copy(p);
@@ -409,15 +599,13 @@ function buildTaiheHallScene(root: THREE.Group, mats: PalaceMaterials, anim: Ani
   });
   root.add(instDgBase, instDgTop);
 
-  // 5. Lower & Upper Sweeping 1024px Glazed Golden Hip Roofs (重檐庑殿顶 + 飞檐翘角)
-  const lowerRoof = new THREE.Mesh(createCurvedHipRoofGeometry(39.6, 23.0, 3.85, 22.2), mats.goldRoof);
+  // 5. Lower & Upper Sweeping Corrugated Glazed Golden Hip Roofs (重檐庑殿顶 + 实体瓦垄 + 垂脊 + 瓦当)
+  const lowerRoof = createCurvedHipRoofGroup(39.6, 23.0, 3.85, 22.2, mats.goldRoof, mats.goldRidge, 0.56);
   lowerRoof.position.set(0, floorY + 9.3, 0);
-  lowerRoof.castShadow = true;
-  lowerRoof.receiveShadow = true;
   root.add(lowerRoof);
 
-  // Upper Clerestory + "太和殿" Imperial Royal Plaque (御笔蓝底金字匾额!)
-  const upperBody = new THREE.Mesh(new THREE.BoxGeometry(25.8, 2.85, 11.4), mats.vermilion);
+  // Upper Clerestory (Matte Imperial Red Plaster Wall) + "太和殿" Imperial Royal Plaque
+  const upperBody = new THREE.Mesh(new THREE.BoxGeometry(25.8, 2.85, 11.4), mats.palaceWall);
   upperBody.position.set(0, floorY + 13.15, 0);
   root.add(upperBody);
 
@@ -430,20 +618,19 @@ function buildTaiheHallScene(root: THREE.Group, mats: PalaceMaterials, anim: Ani
   archUpper.position.set(0, floorY + 14.85, 0);
   root.add(archUpper);
 
-  const upperRoof = new THREE.Mesh(createCurvedHipRoofGeometry(33.8, 18.8, 5.5, 17.6), mats.goldRoof);
+  const upperRoof = createCurvedHipRoofGroup(33.8, 18.8, 5.5, 17.6, mats.goldRoof, mats.goldRidge, 0.54);
   upperRoof.position.set(0, floorY + 15.15, 0);
-  upperRoof.castShadow = true;
   root.add(upperRoof);
 
-  // Main Golden Ridge + Sculpted Chiwen Dragon Heads (正脊 + 琉璃大吻) + 4 Corner Ridge Beasts (檐角走兽)
-  const ridge = new THREE.Mesh(new THREE.BoxGeometry(17.8, 0.78, 0.68), mats.goldMetal);
+  // Main Glazed Ridge + Sculpted Chiwen Dragon Heads (正脊 + 琉璃大吻) + 4 Corner Ridge Beasts (檐角走兽)
+  const ridge = new THREE.Mesh(new THREE.BoxGeometry(17.8, 0.78, 0.68), mats.goldRidge);
   ridge.position.set(0, floorY + 20.75, 0);
   root.add(ridge);
   for (const s of [-1, 1]) {
-    const cwBody = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.75, 0.76), mats.goldMetal);
+    const cwBody = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.75, 0.76), mats.goldRidge);
     cwBody.position.set(s * 8.85, floorY + 21.45, 0);
     root.add(cwBody);
-    const cwTail = new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.15, 6), mats.goldMetal);
+    const cwTail = new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.15, 6), mats.goldRidge);
     cwTail.position.set(s * 9.3, floorY + 22.35, 0);
     cwTail.rotation.z = -s * 0.45;
     root.add(cwTail);
@@ -453,7 +640,7 @@ function buildTaiheHallScene(root: THREE.Group, mats: PalaceMaterials, anim: Ani
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
       for (let bi = 0; bi < 6; bi++) {
-        const b = new THREE.Mesh(beastGeom, mats.goldMetal);
+        const b = new THREE.Mesh(beastGeom, mats.goldRidge);
         b.position.set(sx * (18.4 - bi * 0.55), floorY + 10.35 + bi * 0.14, sz * (10.7 - bi * 0.35));
         root.add(b);
       }
@@ -557,18 +744,18 @@ function buildTaiheHallScene(root: THREE.Group, mats: PalaceMaterials, anim: Ani
   anim.incensePos = incPos;
   anim.incenseGeom = incGeom;
 
-  // 8. Distant Crimson Palace Enclosure Walls (朱红宫墙 + 鎏金瓦顶)
-  const wallBack = new THREE.Mesh(new THREE.BoxGeometry(122, 6.8, 2.4), mats.vermilion);
+  // 8. Distant Matte Crimson Palace Enclosure Walls (哑光红土宫墙 + 琉璃瓦墙顶)
+  const wallBack = new THREE.Mesh(new THREE.BoxGeometry(122, 6.8, 2.4), mats.palaceWall);
   wallBack.position.set(0, 3.4, -44);
   root.add(wallBack);
-  const wallCapBack = new THREE.Mesh(new THREE.BoxGeometry(124, 1.0, 3.0), mats.goldRoof);
+  const wallCapBack = new THREE.Mesh(new THREE.BoxGeometry(124, 1.0, 3.0), mats.goldRidge);
   wallCapBack.position.set(0, 7.15, -44);
   root.add(wallCapBack);
   for (const s of [-1, 1]) {
-    const wallSide = new THREE.Mesh(new THREE.BoxGeometry(2.4, 6.8, 108), mats.vermilion);
+    const wallSide = new THREE.Mesh(new THREE.BoxGeometry(2.4, 6.8, 108), mats.palaceWall);
     wallSide.position.set(s * 60, 3.4, 10);
     root.add(wallSide);
-    const capSide = new THREE.Mesh(new THREE.BoxGeometry(3.0, 1.0, 110), mats.goldRoof);
+    const capSide = new THREE.Mesh(new THREE.BoxGeometry(3.0, 1.0, 110), mats.goldRidge);
     capSide.position.set(s * 60, 7.15, 10);
     root.add(capSide);
   }
@@ -651,7 +838,7 @@ function buildQinianHallScene(root: THREE.Group, mats: PalaceMaterials, anim: An
   hallCore.castShadow = true;
   root.add(hallCore);
 
-  const instCols = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.36, 0.39, 7.1, 16), mats.vermilion, 24);
+  const instCols = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.36, 0.39, 7.1, 16), mats.vermilionPillar, 24);
   const instPlinths = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.52, 0.58, 0.34, 14), mats.marble, 24);
   for (let i = 0; i < 24; i++) {
     const a = (i / 24) * Math.PI * 2;
@@ -676,13 +863,12 @@ function buildQinianHallScene(root: THREE.Group, mats: PalaceMaterials, anim: An
   plaque.rotation.x = 0.12;
   root.add(plaque);
 
-  // Triple-Eave 1024px Royal Azure Conical Roofs
-  const roof1 = new THREE.Mesh(createCurvedConeRoofGeometry(13.4, 8.6, 4.45), mats.azureRoof);
+  // Triple-Eave Corrugated Royal Azure Conical Roofs (三重檐实体瓦垄攒尖顶 + 瓦当)
+  const roof1 = createCurvedConeRoofGroup(13.4, 8.6, 4.45, mats.azureRoof, mats.azureRidge, 96);
   roof1.position.set(0, floorY + 7.72, 0);
-  roof1.castShadow = true;
   root.add(roof1);
 
-  const midWall = new THREE.Mesh(new THREE.CylinderGeometry(7.95, 7.95, 2.25, 36), mats.vermilion);
+  const midWall = new THREE.Mesh(new THREE.CylinderGeometry(7.95, 7.95, 2.25, 36), mats.palaceWall);
   midWall.position.set(0, floorY + 12.65, 0);
   root.add(midWall);
 
@@ -690,18 +876,16 @@ function buildQinianHallScene(root: THREE.Group, mats: PalaceMaterials, anim: An
   frieze2.position.set(0, floorY + 13.85, 0);
   root.add(frieze2);
 
-  const roof2 = new THREE.Mesh(createCurvedConeRoofGeometry(10.45, 5.8, 4.25), mats.azureRoof);
+  const roof2 = createCurvedConeRoofGroup(10.45, 5.8, 4.25, mats.azureRoof, mats.azureRidge, 80);
   roof2.position.set(0, floorY + 14.15, 0);
-  roof2.castShadow = true;
   root.add(roof2);
 
   const topDrum = new THREE.Mesh(new THREE.CylinderGeometry(5.25, 5.25, 1.65, 32), mats.hexi);
   topDrum.position.set(0, floorY + 18.65, 0);
   root.add(topDrum);
 
-  const roof3 = new THREE.Mesh(createCurvedConeRoofGeometry(7.45, 0.45, 5.25), mats.azureRoof);
+  const roof3 = createCurvedConeRoofGroup(7.45, 0.45, 5.25, mats.azureRoof, mats.azureRidge, 64);
   roof3.position.set(0, floorY + 19.25, 0);
-  roof3.castShadow = true;
   root.add(roof3);
 
   // Gilded Finial Spire (鎏金宝顶)
@@ -934,9 +1118,12 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
     sunLight.shadow.camera.bottom = -sc;
     scene.add(sunLight);
 
-    // 1024px Procedural PBR Textures (Color + Bump + Emissive + 16x Anisotropic Filtering)
-    const goldTilePbr = makeImperialTilePbr("gold", aniso, 14, 6);
-    const azureTilePbr = makeImperialTilePbr("azure", aniso, 16, 6);
+    // 1024px Weathered Matte Procedural PBR Textures (Color + Tangent NormalMap + RoughnessMap + Emissive + 16x AF)
+    const goldTilePbr = makeImperialTilePbr("gold", aniso, 1, 1);
+    const azureTilePbr = makeImperialTilePbr("azure", aniso, 1, 1);
+    const pillarPbr = makeVermilionTimberPbr(aniso, 2, 2);
+    const wallPbr = makePalaceWallPbr(aniso, 5, 1);
+    const darkWoodPbr = makeDarkWoodPbr(aniso);
     const hexiPbr = makeHexiPolychromePbr(aniso);
     const doorPbr = makeLatticeDoorPbr(aniso, 6);
     const marblePbr = makeCarvedMarblePbr(aniso, 6, 3);
@@ -951,87 +1138,131 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
     const mats: PalaceMaterials = {
       marble: new THREE.MeshStandardMaterial({
         map: marblePbr.map,
-        bumpMap: marblePbr.bumpMap,
-        bumpScale: 0.06,
-        roughness: 0.44,
-        metalness: 0.04,
+        normalMap: marblePbr.normalMap,
+        normalScale: new THREE.Vector2(0.9, 0.9),
+        roughness: 0.82,
+        metalness: 0.0,
+        envMapIntensity: 0.18,
       }),
       dragonRamp: new THREE.MeshStandardMaterial({
         map: rampPbr.map,
-        bumpMap: rampPbr.bumpMap,
-        bumpScale: 0.14,
-        roughness: 0.42,
-        metalness: 0.05,
+        normalMap: rampPbr.normalMap,
+        normalScale: new THREE.Vector2(1.25, 1.25),
+        roughness: 0.8,
+        metalness: 0.0,
+        envMapIntensity: 0.2,
       }),
-      vermilion: new THREE.MeshStandardMaterial({
-        color: 0xa61b1b,
-        roughness: 0.48,
-        metalness: 0.08,
+      vermilionPillar: new THREE.MeshStandardMaterial({
+        map: pillarPbr.map,
+        normalMap: pillarPbr.normalMap,
+        normalScale: new THREE.Vector2(0.85, 0.85),
+        roughnessMap: pillarPbr.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.0,
+        envMapIntensity: 0.14,
+      }),
+      palaceWall: new THREE.MeshStandardMaterial({
+        map: wallPbr.map,
+        normalMap: wallPbr.normalMap,
+        normalScale: new THREE.Vector2(1.15, 1.15),
+        roughnessMap: wallPbr.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.0,
+        envMapIntensity: 0.1,
       }),
       darkWood: new THREE.MeshStandardMaterial({
-        color: 0x3b1210,
-        roughness: 0.42,
-        metalness: 0.12,
+        map: darkWoodPbr.map,
+        normalMap: darkWoodPbr.normalMap,
+        normalScale: new THREE.Vector2(0.8, 0.8),
+        roughness: 0.86,
+        metalness: 0.0,
+        envMapIntensity: 0.16,
       }),
       goldRoof: new THREE.MeshStandardMaterial({
         map: goldTilePbr.map,
-        bumpMap: goldTilePbr.bumpMap,
-        bumpScale: 0.14,
-        roughness: 0.22,
-        metalness: 0.42,
+        normalMap: goldTilePbr.normalMap,
+        normalScale: new THREE.Vector2(1.5, 1.5),
+        roughnessMap: goldTilePbr.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.04,
+        envMapIntensity: 0.28,
+        side: THREE.DoubleSide,
+      }),
+      goldRidge: new THREE.MeshStandardMaterial({
+        color: 0xc28a18,
+        roughness: 0.68,
+        metalness: 0.06,
+        envMapIntensity: 0.28,
       }),
       azureRoof: new THREE.MeshStandardMaterial({
         map: azureTilePbr.map,
-        bumpMap: azureTilePbr.bumpMap,
-        bumpScale: 0.14,
-        roughness: 0.2,
-        metalness: 0.36,
+        normalMap: azureTilePbr.normalMap,
+        normalScale: new THREE.Vector2(1.5, 1.5),
+        roughnessMap: azureTilePbr.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.04,
+        envMapIntensity: 0.28,
+        side: THREE.DoubleSide,
+      }),
+      azureRidge: new THREE.MeshStandardMaterial({
+        color: 0x1e3f87,
+        roughness: 0.66,
+        metalness: 0.06,
+        envMapIntensity: 0.28,
       }),
       hexi: new THREE.MeshStandardMaterial({
         map: hexiPbr.map,
-        bumpMap: hexiPbr.bumpMap,
-        bumpScale: 0.08,
-        roughness: 0.42,
-        metalness: 0.18,
+        normalMap: hexiPbr.normalMap,
+        normalScale: new THREE.Vector2(0.85, 0.85),
+        roughness: 0.8,
+        metalness: 0.05,
+        envMapIntensity: 0.18,
       }),
       door: new THREE.MeshStandardMaterial({
         map: doorPbr.map,
-        bumpMap: doorPbr.bumpMap,
-        bumpScale: 0.12,
+        normalMap: doorPbr.normalMap,
+        normalScale: new THREE.Vector2(1.0, 1.0),
         emissive: new THREE.Color(0xff9c38),
         emissiveMap: doorPbr.emissiveMap,
         emissiveIntensity: isNight ? 1.55 : isDawnOrSnow ? 0.65 : 0.12,
-        roughness: 0.46,
-        metalness: 0.12,
+        roughness: 0.82,
+        metalness: 0.02,
+        envMapIntensity: 0.16,
       }),
       goldMetal: new THREE.MeshStandardMaterial({
-        color: 0xfacc15,
-        roughness: 0.2,
-        metalness: 0.88,
+        color: 0xdca822,
+        roughness: 0.44,
+        metalness: 0.72,
+        envMapIntensity: 0.52,
       }),
       bronzeMat: new THREE.MeshStandardMaterial({
-        color: 0x855c24,
-        roughness: 0.34,
-        metalness: 0.82,
+        color: 0x735022,
+        roughness: 0.52,
+        metalness: 0.68,
+        envMapIntensity: 0.48,
       }),
       courtyard: new THREE.MeshStandardMaterial({
         map: courtyardPbr.map,
-        bumpMap: courtyardPbr.bumpMap,
-        bumpScale: 0.09,
-        roughness: 0.86,
-        metalness: 0.03,
+        normalMap: courtyardPbr.normalMap,
+        normalScale: new THREE.Vector2(1.0, 1.0),
+        roughness: 0.94,
+        metalness: 0.0,
+        envMapIntensity: 0.12,
       }),
       lanternSilk: new THREE.MeshStandardMaterial({
         map: lanternSilkPbr.map,
         emissive: new THREE.Color(0xff7b1c),
         emissiveMap: lanternSilkPbr.emissiveMap,
         emissiveIntensity: isNight ? 2.8 : isDawnOrSnow ? 1.45 : 0.45,
-        roughness: 0.48,
-        metalness: 0.02,
+        roughness: 0.78,
+        metalness: 0.0,
+        envMapIntensity: 0.15,
       }),
       tasselMat: new THREE.MeshStandardMaterial({
-        color: 0xdc2626,
-        roughness: 0.65,
+        color: 0xc22222,
+        roughness: 0.88,
+        metalness: 0.0,
+        envMapIntensity: 0.12,
       }),
       haloMat: new THREE.SpriteMaterial({
         map: haloTex,
@@ -1041,17 +1272,19 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       }),
-      pineMat: new THREE.MeshStandardMaterial({ color: 0x165e33, roughness: 0.88 }),
-      barkMat: new THREE.MeshStandardMaterial({ color: 0x4b3324, roughness: 0.95 }),
+      pineMat: new THREE.MeshStandardMaterial({ color: 0x185230, roughness: 0.94, envMapIntensity: 0.12 }),
+      barkMat: new THREE.MeshStandardMaterial({ color: 0x452f22, roughness: 0.96, envMapIntensity: 0.1 }),
       plaqueTaihe: new THREE.MeshStandardMaterial({
         map: makeImperialPlaqueTexture("太和殿", aniso),
-        roughness: 0.32,
-        metalness: 0.35,
+        roughness: 0.62,
+        metalness: 0.16,
+        envMapIntensity: 0.25,
       }),
       plaqueQinian: new THREE.MeshStandardMaterial({
         map: makeImperialPlaqueTexture("祈年殿", aniso),
-        roughness: 0.32,
-        metalness: 0.35,
+        roughness: 0.62,
+        metalness: 0.16,
+        envMapIntensity: 0.25,
       }),
     };
 
@@ -1410,9 +1643,9 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
               <input type="checkbox" checked={ultraRes} onChange={(e) => setUltraRes(e.target.checked)} />
             </label>
             <div style={{ fontSize: 10.5, color: "#cbd5e1", lineHeight: 1.5 }}>
-              • <strong>贴图升级：</strong>全部 1024px PBR + 凹凸法线 + 16×各向异性过滤 + 环境反射贴图
-              <br />• <strong>精雕宫灯：</strong>六角红木雕框 + 福寿彩绘绢纱自发光 + 随风摆动流苏 + 动态烛火暖光
-              <br />• <strong>细部构件：</strong>汉白玉栏板/螭首龙头、九龙御路、双层斗拱、太和殿御匾、铜缸青烟
+              • <strong>实体瓦片屋顶：</strong>四坡顺水 3D 瓦垄起伏 + 垂脊 + 檐口瓦当 + 哑光法线与积灰粗糙度贴图
+              <br />• <strong>哑光柱墙质感：</strong>老漆木柱木纹龟裂贴图 + 红土灰泥宫墙肌理，彻底去除塑料高光
+              <br />• <strong>精雕宫灯细部：</strong>六角红木雕框绢纱宫灯、流苏微风摆动、九龙丹陛、螭首栏板与铜缸青烟
             </div>
             <div className="mono" style={{ fontSize: 10, color: "#94a3b8" }}>
               {camPosText}
