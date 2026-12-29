@@ -3,167 +3,20 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { Compass, Eye, Footprints, Mountain, Snowflake, Sparkles, Sun, Sunrise } from "lucide-react";
 import type { GameMonument, LivePerfStats, WeatherMood } from "../types";
+import {
+  makeCarvedMarblePbr,
+  makeCourtyardFlagstonePbr,
+  makeDragonRampPbr,
+  makeHexiPolychromePbr,
+  makeImperialPlaqueTexture,
+  makeImperialTilePbr,
+  makeLanternHaloTexture,
+  makeLatticeDoorPbr,
+  makePalaceLanternSilkPbr,
+} from "./palaceTextures";
 
 interface GamePalaceViewProps {
   onPerf: (stats: LivePerfStats) => void;
-}
-
-// Procedural Canvas PBR Textures (0 network requests, crisp Chinese architectural craft)
-function makeTileTexture(baseHex: string, hiHex: string, darkHex: string): THREE.CanvasTexture {
-  const c = document.createElement("canvas");
-  c.width = 256;
-  c.height = 256;
-  const ctx = c.getContext("2d")!;
-  ctx.fillStyle = baseHex;
-  ctx.fillRect(0, 0, 256, 256);
-  // Tubular glazed roof tiles (筒瓦)
-  for (let x = 0; x < 256; x += 16) {
-    const g = ctx.createLinearGradient(x, 0, x + 16, 0);
-    g.addColorStop(0, darkHex);
-    g.addColorStop(0.35, hiHex);
-    g.addColorStop(0.65, baseHex);
-    g.addColorStop(1, darkHex);
-    ctx.fillStyle = g;
-    ctx.fillRect(x, 0, 16, 256);
-  }
-  // Horizontal overlapping tile joints
-  ctx.fillStyle = "rgba(0,0,0,0.22)";
-  for (let y = 0; y < 256; y += 24) {
-    ctx.fillRect(0, y, 256, 2);
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(10, 5);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function makeHexiDougongTexture(): THREE.CanvasTexture {
-  // Authentic Qing Imperial Hexi Polychrome Architrave Painting (青绿和玺金龙彩画)
-  const c = document.createElement("canvas");
-  c.width = 512;
-  c.height = 128;
-  const ctx = c.getContext("2d")!;
-  ctx.fillStyle = "#0b4f4a";
-  ctx.fillRect(0, 0, 512, 128);
-  // Royal cobalt blue central band
-  ctx.fillStyle = "#163b7a";
-  ctx.fillRect(0, 22, 512, 84);
-  // Gold borders & cloud scroll motifs
-  ctx.strokeStyle = "#facc15";
-  ctx.lineWidth = 4;
-  ctx.strokeRect(4, 10, 504, 108);
-  ctx.strokeRect(12, 24, 488, 80);
-  for (let x = 32; x < 500; x += 64) {
-    ctx.fillStyle = "#10b981";
-    ctx.beginPath();
-    ctx.arc(x, 64, 22, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = "#fde047";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(x, 64, 15, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillStyle = "#facc15";
-    ctx.beginPath();
-    ctx.arc(x, 64, 5, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(5, 1);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function makeLatticeDoorTexture(): THREE.CanvasTexture {
-  // Carved Golden-Red Imperial Lattice Doors (三交六椀菱花隔扇门)
-  const c = document.createElement("canvas");
-  c.width = 256;
-  c.height = 256;
-  const ctx = c.getContext("2d")!;
-  ctx.fillStyle = "#8a1616";
-  ctx.fillRect(0, 0, 256, 256);
-  // Warm golden paper-screen upper window grid
-  ctx.fillStyle = "#d99b43";
-  ctx.fillRect(20, 18, 216, 146);
-  ctx.strokeStyle = "#991b1b";
-  ctx.lineWidth = 5;
-  for (let x = 20; x <= 236; x += 27) {
-    ctx.beginPath();
-    ctx.moveTo(x, 18);
-    ctx.lineTo(x, 164);
-    ctx.stroke();
-  }
-  for (let y = 18; y <= 164; y += 24) {
-    ctx.beginPath();
-    ctx.moveTo(20, y);
-    ctx.lineTo(236, y);
-    ctx.stroke();
-  }
-  // Golden floral carvings on lower skirt panel
-  ctx.strokeStyle = "#facc15";
-  ctx.lineWidth = 3;
-  ctx.strokeRect(18, 176, 220, 64);
-  ctx.strokeRect(30, 186, 196, 44);
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(6, 1);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function makeMarbleTexture(): THREE.CanvasTexture {
-  const c = document.createElement("canvas");
-  c.width = 256;
-  c.height = 256;
-  const ctx = c.getContext("2d")!;
-  ctx.fillStyle = "#eceae4";
-  ctx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 180; i++) {
-    ctx.strokeStyle = i % 2 === 0 ? "rgba(180,178,172,0.22)" : "rgba(255,255,255,0.35)";
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    const x0 = Math.random() * 256;
-    const y0 = Math.random() * 256;
-    ctx.moveTo(x0, y0);
-    ctx.bezierCurveTo(x0 + 25, y0 + 12, x0 + 50, y0 - 15, x0 + 80, y0 + 18);
-    ctx.stroke();
-  }
-  ctx.strokeStyle = "rgba(148,142,132,0.28)";
-  ctx.lineWidth = 2;
-  for (let y = 0; y < 256; y += 64) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(256, y);
-    ctx.stroke();
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(6, 4);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function makeCourtyardStoneTexture(): THREE.CanvasTexture {
-  const c = document.createElement("canvas");
-  c.width = 256;
-  c.height = 256;
-  const ctx = c.getContext("2d")!;
-  ctx.fillStyle = "#9c8d77";
-  ctx.fillRect(0, 0, 256, 256);
-  for (let y = 0; y < 256; y += 32) {
-    for (let x = 0; x < 256; x += 32) {
-      const v = 142 + ((x * 7 + y * 13) % 24);
-      ctx.fillStyle = `rgb(${v}, ${v - 14}, ${v - 32})`;
-      ctx.fillRect(x + 1, y + 1, 30, 30);
-    }
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(28, 28);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
 }
 
 // Custom Curved Chinese Hip Roof Geometry (凹曲重檐庑殿顶 + 飞檐翘角!)
@@ -172,8 +25,8 @@ function createCurvedHipRoofGeometry(
   wz: number,
   height: number,
   ridgeX: number,
-  segX = 36,
-  segZ = 24
+  segX = 48,
+  segZ = 32
 ): THREE.BufferGeometry {
   const geom = new THREE.PlaneGeometry(wx, wz, segX, segZ);
   geom.rotateX(-Math.PI / 2);
@@ -183,12 +36,12 @@ function createCurvedHipRoofGeometry(
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const z = pos.getZ(i);
-    const u = x / (wx * 0.5); // -1..1
-    const v = z / (wz * 0.5); // -1..1
+    const u = x / (wx * 0.5);
+    const v = z / (wz * 0.5);
     const dxRidge = Math.max(0, Math.abs(u) - rxNorm) / Math.max(1 - rxNorm, 0.01);
-    const s = Math.max(dxRidge, Math.abs(v)); // 0 at ridge, 1 at eave
+    const s = Math.max(dxRidge, Math.abs(v));
     // Concave downward sweep (举折) + dramatic upturned corner eaves (飞檐翘角)
-    const cornerLift = 0.85 * Math.pow(Math.abs(u), 3.2) * Math.pow(Math.abs(v), 3.2);
+    const cornerLift = 0.95 * Math.pow(Math.abs(u), 3.1) * Math.pow(Math.abs(v), 3.1);
     const y = height * Math.pow(1 - s, 1.38) + cornerLift;
     pos.setY(i, y);
   }
@@ -201,8 +54,8 @@ function createCurvedConeRoofGeometry(
   rBot: number,
   rTop: number,
   height: number,
-  segR = 48,
-  segH = 14
+  segR = 64,
+  segH = 18
 ): THREE.BufferGeometry {
   const geom = new THREE.CylinderGeometry(rTop, rBot, height, segR, segH, true);
   geom.translate(0, height * 0.5, 0);
@@ -211,11 +64,10 @@ function createCurvedConeRoofGeometry(
     const x = pos.getX(i);
     const y = pos.getY(i);
     const z = pos.getZ(i);
-    const t = y / Math.max(height, 0.01); // 0 at eave, 1 at top
+    const t = y / Math.max(height, 0.01);
     const rOrig = Math.hypot(x, z);
-    // Concave curve pulling mid-slope slightly inward & flaring outer eaves up
-    const curve = 1.0 - 0.16 * Math.sin(t * Math.PI);
-    const eaveFlare = (1 - t) * (1 - t) * 0.42;
+    const curve = 1.0 - 0.17 * Math.sin(t * Math.PI);
+    const eaveFlare = (1 - t) * (1 - t) * 0.48;
     if (rOrig > 1e-4) {
       pos.setX(i, x * curve);
       pos.setZ(i, z * curve);
@@ -226,39 +78,162 @@ function createCurvedConeRoofGeometry(
   return geom;
 }
 
-function buildTaiheHallScene(
-  root: THREE.Group,
-  mats: {
-    marble: THREE.MeshStandardMaterial;
-    vermilion: THREE.MeshStandardMaterial;
-    goldRoof: THREE.MeshStandardMaterial;
-    hexi: THREE.MeshStandardMaterial;
-    door: THREE.MeshStandardMaterial;
-    goldMetal: THREE.MeshStandardMaterial;
-    courtyard: THREE.MeshStandardMaterial;
-    lanternMat: THREE.MeshStandardMaterial;
+// Handcrafted Multi-Part Hexagonal Imperial Silk Palace Lantern (精细六角红木宫灯 + 绢纱透光 + 流苏摆动 + 光晕)
+function createDetailedPalaceLantern(
+  silkMat: THREE.MeshStandardMaterial,
+  woodMat: THREE.MeshStandardMaterial,
+  goldMat: THREE.MeshStandardMaterial,
+  tasselMat: THREE.MeshStandardMaterial,
+  haloMat: THREE.SpriteMaterial,
+  scale = 1.0
+): { group: THREE.Group; tasselPivot: THREE.Group; halo: THREE.Sprite } {
+  const group = new THREE.Group();
+
+  // 1. Hanging silk cord & brass hook from the eave beam
+  const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.72, 6), tasselMat);
+  cord.position.y = 0.88;
+  group.add(cord);
+
+  const hookRing = new THREE.Mesh(new THREE.TorusGeometry(0.08, 0.022, 8, 16), goldMat);
+  hookRing.position.y = 0.56;
+  group.add(hookRing);
+
+  // 2. Carved Rosewood & Gold Hexagonal Upper Canopy with 6 Mini Upturned Eaves (六角灯盖翘檐)
+  const topCap = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.54, 0.24, 6), woodMat);
+  topCap.position.y = 0.42;
+  group.add(topCap);
+
+  const topTrim = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.58, 0.055, 6), goldMat);
+  topTrim.position.y = 0.31;
+  group.add(topTrim);
+
+  // 6 tiny decorative golden dragon-head eave tips around the canopy
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.14, 5), goldMat);
+    tip.position.set(Math.cos(a) * 0.57, 0.34, Math.sin(a) * 0.57);
+    tip.rotation.z = -Math.cos(a) * 0.7;
+    tip.rotation.x = Math.sin(a) * 0.7;
+    group.add(tip);
   }
-) {
-  // 1. Grand Courtyard Ground
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), mats.courtyard);
+
+  // 3. Translucent Painted Silk Hexagonal Lantern Body (透光彩绘绢纱灯身)
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.39, 0.74, 6, 1, false), silkMat);
+  body.position.y = -0.07;
+  group.add(body);
+
+  // 4. Lower Carved Rosewood Base & Gilded Collar (灯底雕座)
+  const botTrim = new THREE.Mesh(new THREE.CylinderGeometry(0.43, 0.36, 0.08, 6), goldMat);
+  botTrim.position.y = -0.46;
+  group.add(botTrim);
+
+  const botBowl = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.16, 0.15, 6), woodMat);
+  botBowl.position.y = -0.56;
+  group.add(botBowl);
+
+  // 5. Swaying Crimson-Gold Silk Tassel Pivot (随风轻摆流苏穗子)
+  const tasselPivot = new THREE.Group();
+  tasselPivot.position.y = -0.63;
+  const knot = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 8), goldMat);
+  tasselPivot.add(knot);
+  const fringe = new THREE.Mesh(new THREE.ConeGeometry(0.095, 0.58, 10), tasselMat);
+  fringe.position.y = -0.32;
+  fringe.rotation.x = Math.PI;
+  tasselPivot.add(fringe);
+  group.add(tasselPivot);
+
+  // 6. Soft Warm Volumetric Halo Sprite
+  const halo = new THREE.Sprite(haloMat);
+  halo.position.y = -0.06;
+  halo.scale.set(2.9, 2.9, 1);
+  group.add(halo);
+
+  group.scale.setScalar(scale);
+  return { group, tasselPivot, halo };
+}
+
+// Ornate Standing Palace Courtyard Lamp Post (汉白玉须弥座雕龙宫廷灯柱)
+function createCourtyardLampPost(
+  marbleMat: THREE.MeshStandardMaterial,
+  woodMat: THREE.MeshStandardMaterial,
+  goldMat: THREE.MeshStandardMaterial,
+  silkMat: THREE.MeshStandardMaterial,
+  tasselMat: THREE.MeshStandardMaterial,
+  haloMat: THREE.SpriteMaterial
+): { group: THREE.Group; tasselPivot: THREE.Group; halo: THREE.Sprite } {
+  const g = new THREE.Group();
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.62, 0.72, 8), marbleMat);
+  base.position.y = 0.36;
+  base.castShadow = true;
+  g.add(base);
+
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 3.4, 12), woodMat);
+  shaft.position.y = 2.4;
+  shaft.castShadow = true;
+  g.add(shaft);
+
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 1.05), goldMat);
+  arm.position.set(0, 4.05, 0.42);
+  g.add(arm);
+
+  const lan = createDetailedPalaceLantern(silkMat, woodMat, goldMat, tasselMat, haloMat, 0.78);
+  lan.group.position.set(0, 3.25, 0.88);
+  g.add(lan.group);
+  return { group: g, tasselPivot: lan.tasselPivot, halo: lan.halo };
+}
+
+interface PalaceMaterials {
+  marble: THREE.MeshStandardMaterial;
+  dragonRamp: THREE.MeshStandardMaterial;
+  vermilion: THREE.MeshStandardMaterial;
+  darkWood: THREE.MeshStandardMaterial;
+  goldRoof: THREE.MeshStandardMaterial;
+  azureRoof: THREE.MeshStandardMaterial;
+  hexi: THREE.MeshStandardMaterial;
+  door: THREE.MeshStandardMaterial;
+  goldMetal: THREE.MeshStandardMaterial;
+  bronzeMat: THREE.MeshStandardMaterial;
+  courtyard: THREE.MeshStandardMaterial;
+  lanternSilk: THREE.MeshStandardMaterial;
+  tasselMat: THREE.MeshStandardMaterial;
+  haloMat: THREE.SpriteMaterial;
+  pineMat: THREE.MeshStandardMaterial;
+  barkMat: THREE.MeshStandardMaterial;
+  plaqueTaihe: THREE.MeshStandardMaterial;
+  plaqueQinian: THREE.MeshStandardMaterial;
+}
+
+interface AnimatedRefs {
+  tassels: THREE.Group[];
+  halos: THREE.Sprite[];
+  lanternLights: THREE.PointLight[];
+  incensePos?: Float32Array;
+  incenseGeom?: THREE.BufferGeometry;
+}
+
+function buildTaiheHallScene(root: THREE.Group, mats: PalaceMaterials, anim: AnimatedRefs) {
+  const dummy = new THREE.Object3D();
+
+  // 1. Grand 1024px Weathered Flagstone Courtyard
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(175, 175), mats.courtyard);
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   root.add(ground);
 
-  // Imperial Marble Way leading to Taihe Hall
-  const axisWay = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.14, 58), mats.marble);
-  axisWay.position.set(0, 0.07, 42);
+  // Imperial Marble Avenue + Side Kerbs
+  const axisWay = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.16, 60), mats.marble);
+  axisWay.position.set(0, 0.08, 43);
   axisWay.receiveShadow = true;
   root.add(axisWay);
 
-  // 2. Three-Tier White Marble Sumeru Terrace (三层汉白玉须弥座丹陛)
+  // 2. Three-Tier White Marble Sumeru Terrace (三层汉白玉须弥座 + 栏板 + 莲花望柱 + 千龙吐水螭首)
   const tiers = [
     { w: 46, d: 28, h: 1.75, y: 0.875 },
     { w: 42, d: 24.4, h: 1.65, y: 2.575 },
     { w: 38, d: 20.8, h: 1.6, y: 4.2 },
   ];
-  const postGeom = new THREE.BoxGeometry(0.28, 1.05, 0.28);
   const postPositions: THREE.Vector3[] = [];
+  const spoutPositions: Array<{ pos: THREE.Vector3; rotY: number }> = [];
 
   for (const t of tiers) {
     const base = new THREE.Mesh(new THREE.BoxGeometry(t.w, t.h, t.d), mats.marble);
@@ -267,64 +242,110 @@ function buildTaiheHallScene(
     base.receiveShadow = true;
     root.add(base);
 
-    // Marble balustrade posts (望柱) along all 4 edges
-    const topY = t.y + t.h * 0.5 + 0.52;
-    const hw = t.w * 0.5 - 0.35;
-    const hd = t.d * 0.5 - 0.35;
-    for (let x = -hw; x <= hw; x += 2.2) {
-      if (Math.abs(x) > 4.2) postPositions.push(new THREE.Vector3(x, topY, hd));
-      postPositions.push(new THREE.Vector3(x, topY, -hd));
-    }
-    for (let z = -hd + 2.2; z <= hd - 2.2; z += 2.2) {
-      postPositions.push(new THREE.Vector3(-hw, topY, z));
-      postPositions.push(new THREE.Vector3(hw, topY, z));
-    }
-    // Horizontal railing rails
-    const railBack = new THREE.Mesh(new THREE.BoxGeometry(t.w - 0.5, 0.16, 0.14), mats.marble);
-    railBack.position.set(0, topY + 0.15, -hd);
-    root.add(railBack);
+    // Carved stone cornice molding lip at top of each terrace
+    const lip = new THREE.Mesh(new THREE.BoxGeometry(t.w + 0.45, 0.18, t.d + 0.45), mats.marble);
+    lip.position.set(0, t.y + t.h * 0.5 - 0.05, 0);
+    root.add(lip);
+
+    const topY = t.y + t.h * 0.5;
+    const hw = t.w * 0.5 - 0.32;
+    const hd = t.d * 0.5 - 0.32;
+
+    // Carved Solid Marble Balustrade Panels (汉白玉雕花栏板)
+    const panelH = 0.78;
+    const panelBack = new THREE.Mesh(new THREE.BoxGeometry(t.w - 0.7, panelH, 0.14), mats.marble);
+    panelBack.position.set(0, topY + panelH * 0.5, -hd);
+    panelBack.castShadow = true;
+    root.add(panelBack);
     for (const side of [-1, 1]) {
-      const railS = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.16, t.d - 0.5), mats.marble);
-      railS.position.set(side * hw, topY + 0.15, 0);
-      root.add(railS);
-      const railFrontPart = new THREE.Mesh(
-        new THREE.BoxGeometry(hw - 4.4, 0.16, 0.14),
-        mats.marble
-      );
-      railFrontPart.position.set(side * (4.4 + (hw - 4.4) * 0.5), topY + 0.15, hd);
-      root.add(railFrontPart);
+      const panelS = new THREE.Mesh(new THREE.BoxGeometry(0.14, panelH, t.d - 0.7), mats.marble);
+      panelS.position.set(side * hw, topY + panelH * 0.5, 0);
+      panelS.castShadow = true;
+      root.add(panelS);
+
+      const frontW = hw - 4.45;
+      const panelF = new THREE.Mesh(new THREE.BoxGeometry(frontW, panelH, 0.14), mats.marble);
+      panelF.position.set(side * (4.45 + frontW * 0.5), topY + panelH * 0.5, hd);
+      panelF.castShadow = true;
+      root.add(panelF);
+    }
+
+    // Lotus-Head Balustrade Posts (望柱) + Protruding Dragon Waterspouts (螭首排水龙头)
+    for (let x = -hw; x <= hw + 0.01; x += 2.15) {
+      if (Math.abs(x) > 4.25) {
+        postPositions.push(new THREE.Vector3(x, topY + 0.56, hd));
+        spoutPositions.push({ pos: new THREE.Vector3(x, topY - 0.14, hd + 0.48), rotY: 0 });
+      }
+      postPositions.push(new THREE.Vector3(x, topY + 0.56, -hd));
+      spoutPositions.push({ pos: new THREE.Vector3(x, topY - 0.14, -hd - 0.48), rotY: Math.PI });
+    }
+    for (let z = -hd + 2.15; z <= hd - 2.15; z += 2.15) {
+      postPositions.push(new THREE.Vector3(-hw, topY + 0.56, z));
+      spoutPositions.push({ pos: new THREE.Vector3(-hw - 0.48, topY - 0.14, z), rotY: -Math.PI / 2 });
+      postPositions.push(new THREE.Vector3(hw, topY + 0.56, z));
+      spoutPositions.push({ pos: new THREE.Vector3(hw + 0.48, topY - 0.14, z), rotY: Math.PI / 2 });
     }
   }
 
-  const instPosts = new THREE.InstancedMesh(postGeom, mats.marble, postPositions.length);
-  const dummy = new THREE.Object3D();
+  const instPosts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.28, 1.12, 0.28), mats.marble, postPositions.length);
+  const instFinials = new THREE.InstancedMesh(new THREE.SphereGeometry(0.17, 10, 8), mats.marble, postPositions.length);
   postPositions.forEach((p, idx) => {
     dummy.position.copy(p);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     instPosts.setMatrixAt(idx, dummy.matrix);
+    dummy.position.set(p.x, p.y + 0.62, p.z);
+    dummy.scale.set(0.95, 1.3, 0.95);
+    dummy.updateMatrix();
+    instFinials.setMatrixAt(idx, dummy.matrix);
   });
   instPosts.castShadow = true;
-  root.add(instPosts);
+  root.add(instPosts, instFinials);
 
-  // Central Walkable Imperial Staircase + Carved Dragon Carpet Ramp (丹陛御路)
-  const numSteps = 22;
+  // Protruding carved marble dragon-head waterspouts (千龙吐水螭首)
+  const instSpouts = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(0.2, 0.2, 0.65),
+    mats.marble,
+    spoutPositions.length
+  );
+  spoutPositions.forEach((sp, i) => {
+    dummy.position.copy(sp.pos);
+    dummy.rotation.set(0, sp.rotY, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    instSpouts.setMatrixAt(i, dummy.matrix);
+  });
+  root.add(instSpouts);
+
+  // Central Walkable Imperial Staircase + 1024px Carved Nine-Dragon Marble Ramp (丹陛御路)
+  const numSteps = 24;
   for (let i = 0; i < numSteps; i++) {
     const frac = (i + 1) / numSteps;
     const sy = frac * 5.0;
-    const sz = 21.5 - frac * 11.1;
-    const step = new THREE.Mesh(new THREE.BoxGeometry(8.6, sy, 0.56), mats.marble);
+    const sz = 21.6 - frac * 11.2;
+    const step = new THREE.Mesh(new THREE.BoxGeometry(8.8, sy, 0.52), mats.marble);
     step.position.set(0, sy * 0.5, sz);
     step.receiveShadow = true;
     step.castShadow = true;
     root.add(step);
   }
-  // Carved central Dragon Ramp slab
-  const ramp = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.25, 12.2), mats.marble);
-  ramp.position.set(0, 2.65, 16.0);
-  ramp.rotation.x = Math.atan2(5.0, 11.1);
+  const ramp = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.24, 12.35), mats.dragonRamp);
+  ramp.position.set(0, 2.66, 16.0);
+  ramp.rotation.x = Math.atan2(5.0, 11.2);
+  ramp.receiveShadow = true;
   root.add(ramp);
 
-  // 3. Palace Main Body + Lattice Doors + 36 Vermilion Colonnade Pillars (朱红金柱)
+  // Flanking sloped marble stair balustrades
+  for (const sx of [-4.45, -1.65, 1.65, 4.45]) {
+    const banister = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.85, 12.4), mats.marble);
+    banister.position.set(sx, 2.95, 16.0);
+    banister.rotation.x = Math.atan2(5.0, 11.2);
+    banister.castShadow = true;
+    root.add(banister);
+  }
+
+  // 3. Palace Main Body (1024px Glowing Carved Lattice Doors) + 36 Vermilion Colonnade Pillars
   const floorY = 5.0;
   const coreWall = new THREE.Mesh(new THREE.BoxGeometry(30.5, 7.6, 13.8), mats.door);
   coreWall.position.set(0, floorY + 3.8, 0);
@@ -332,272 +353,478 @@ function buildTaiheHallScene(
   coreWall.receiveShadow = true;
   root.add(coreWall);
 
-  const colGeom = new THREE.CylinderGeometry(0.42, 0.45, 7.8, 16);
-  const plinthGeom = new THREE.CylinderGeometry(0.58, 0.64, 0.35, 16);
+  const colGeom = new THREE.CylinderGeometry(0.42, 0.46, 7.85, 20);
+  const plinthGeom = new THREE.CylinderGeometry(0.6, 0.68, 0.38, 18);
   const colPositions: THREE.Vector3[] = [];
   for (let x = -15.6; x <= 15.7; x += 3.12) {
-    colPositions.push(new THREE.Vector3(x, floorY + 3.9, 7.6));
-    colPositions.push(new THREE.Vector3(x, floorY + 3.9, -7.6));
+    colPositions.push(new THREE.Vector3(x, floorY + 3.92, 7.65));
+    colPositions.push(new THREE.Vector3(x, floorY + 3.92, -7.65));
   }
   for (let z = -4.6; z <= 4.7; z += 3.1) {
-    colPositions.push(new THREE.Vector3(-15.6, floorY + 3.9, z));
-    colPositions.push(new THREE.Vector3(15.6, floorY + 3.9, z));
+    colPositions.push(new THREE.Vector3(-15.6, floorY + 3.92, z));
+    colPositions.push(new THREE.Vector3(15.6, floorY + 3.92, z));
   }
   const instCols = new THREE.InstancedMesh(colGeom, mats.vermilion, colPositions.length);
   const instPlinths = new THREE.InstancedMesh(plinthGeom, mats.marble, colPositions.length);
   colPositions.forEach((p, i) => {
     dummy.position.copy(p);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     instCols.setMatrixAt(i, dummy.matrix);
-    dummy.position.set(p.x, floorY + 0.18, p.z);
+    dummy.position.set(p.x, floorY + 0.19, p.z);
     dummy.updateMatrix();
     instPlinths.setMatrixAt(i, dummy.matrix);
   });
   instCols.castShadow = true;
   root.add(instCols, instPlinths);
 
-  // 4. Painted Hexi Architrave + Instanced Dougong Bracket Sets (青绿和玺彩画额枋与斗拱)
-  const archLower = new THREE.Mesh(new THREE.BoxGeometry(32.8, 1.35, 16.4), mats.hexi);
-  archLower.position.set(0, floorY + 8.15, 0);
+  // 4. 1024px Golden Dragon Hexi Architrave + Multi-Tier Interlocking Dougong Brackets (多层斗拱)
+  const archLower = new THREE.Mesh(new THREE.BoxGeometry(32.8, 1.45, 16.5), mats.hexi);
+  archLower.position.set(0, floorY + 8.18, 0);
   archLower.castShadow = true;
   root.add(archLower);
 
-  const dgGeom = new THREE.BoxGeometry(0.62, 0.68, 0.95);
+  // Lower & Upper stepped Dougong bracket tiers
   const dgPos: THREE.Vector3[] = [];
-  for (let x = -16.2; x <= 16.2; x += 1.35) {
-    dgPos.push(new THREE.Vector3(x, floorY + 9.05, 8.35));
-    dgPos.push(new THREE.Vector3(x, floorY + 9.05, -8.35));
+  for (let x = -16.4; x <= 16.4; x += 1.2) {
+    dgPos.push(new THREE.Vector3(x, floorY + 9.05, 8.45));
+    dgPos.push(new THREE.Vector3(x, floorY + 9.05, -8.45));
   }
-  for (let z = -7.6; z <= 7.6; z += 1.35) {
-    dgPos.push(new THREE.Vector3(-16.5, floorY + 9.05, z));
-    dgPos.push(new THREE.Vector3(16.5, floorY + 9.05, z));
+  for (let z = -7.6; z <= 7.6; z += 1.2) {
+    dgPos.push(new THREE.Vector3(-16.65, floorY + 9.05, z));
+    dgPos.push(new THREE.Vector3(16.65, floorY + 9.05, z));
   }
-  const instDg = new THREE.InstancedMesh(dgGeom, mats.hexi, dgPos.length);
+  const instDgBase = new THREE.InstancedMesh(new THREE.BoxGeometry(0.46, 0.45, 0.72), mats.hexi, dgPos.length);
+  const instDgTop = new THREE.InstancedMesh(new THREE.BoxGeometry(0.84, 0.34, 1.22), mats.goldMetal, dgPos.length);
   dgPos.forEach((p, i) => {
-    dummy.position.copy(p);
+    dummy.position.set(p.x, p.y - 0.12, p.z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
-    instDg.setMatrixAt(i, dummy.matrix);
+    instDgBase.setMatrixAt(i, dummy.matrix);
+    dummy.position.set(p.x, p.y + 0.24, p.z);
+    dummy.updateMatrix();
+    instDgTop.setMatrixAt(i, dummy.matrix);
   });
-  root.add(instDg);
+  root.add(instDgBase, instDgTop);
 
-  // 5. Lower Sweeping Golden Glazed Hip Roof (下层重檐鎏金琉璃瓦)
-  const lowerRoof = new THREE.Mesh(createCurvedHipRoofGeometry(39.2, 22.8, 3.8, 22.0), mats.goldRoof);
-  lowerRoof.position.set(0, floorY + 9.25, 0);
+  // 5. Lower & Upper Sweeping 1024px Glazed Golden Hip Roofs (重檐庑殿顶 + 飞檐翘角)
+  const lowerRoof = new THREE.Mesh(createCurvedHipRoofGeometry(39.6, 23.0, 3.85, 22.2), mats.goldRoof);
+  lowerRoof.position.set(0, floorY + 9.3, 0);
   lowerRoof.castShadow = true;
   lowerRoof.receiveShadow = true;
   root.add(lowerRoof);
 
-  // Upper Clerestory + Second Hexi Dougong Band
-  const upperBody = new THREE.Mesh(new THREE.BoxGeometry(25.8, 2.8, 11.4), mats.vermilion);
-  upperBody.position.set(0, floorY + 13.1, 0);
+  // Upper Clerestory + "太和殿" Imperial Royal Plaque (御笔蓝底金字匾额!)
+  const upperBody = new THREE.Mesh(new THREE.BoxGeometry(25.8, 2.85, 11.4), mats.vermilion);
+  upperBody.position.set(0, floorY + 13.15, 0);
   root.add(upperBody);
 
-  const archUpper = new THREE.Mesh(new THREE.BoxGeometry(26.8, 1.05, 12.2), mats.hexi);
-  archUpper.position.set(0, floorY + 14.8, 0);
+  const plaque = new THREE.Mesh(new THREE.BoxGeometry(4.4, 2.1, 0.24), mats.plaqueTaihe);
+  plaque.position.set(0, floorY + 13.5, 5.9);
+  plaque.rotation.x = 0.12;
+  root.add(plaque);
+
+  const archUpper = new THREE.Mesh(new THREE.BoxGeometry(26.8, 1.12, 12.2), mats.hexi);
+  archUpper.position.set(0, floorY + 14.85, 0);
   root.add(archUpper);
 
-  // Upper Grand Double-Eave Hip Roof (上层重檐庑殿顶)
-  const upperRoof = new THREE.Mesh(createCurvedHipRoofGeometry(33.4, 18.6, 5.4, 17.5), mats.goldRoof);
-  upperRoof.position.set(0, floorY + 15.1, 0);
+  const upperRoof = new THREE.Mesh(createCurvedHipRoofGeometry(33.8, 18.8, 5.5, 17.6), mats.goldRoof);
+  upperRoof.position.set(0, floorY + 15.15, 0);
   upperRoof.castShadow = true;
   root.add(upperRoof);
 
-  // Main Golden Ridge + Chiwen Dragon Ornaments (正脊与琉璃吻兽)
-  const ridge = new THREE.Mesh(new THREE.BoxGeometry(17.8, 0.72, 0.65), mats.goldMetal);
-  ridge.position.set(0, floorY + 20.65, 0);
+  // Main Golden Ridge + Sculpted Chiwen Dragon Heads (正脊 + 琉璃大吻) + 4 Corner Ridge Beasts (檐角走兽)
+  const ridge = new THREE.Mesh(new THREE.BoxGeometry(17.8, 0.78, 0.68), mats.goldMetal);
+  ridge.position.set(0, floorY + 20.75, 0);
   root.add(ridge);
   for (const s of [-1, 1]) {
-    const chiwen = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.65, 0.8), mats.goldMetal);
-    chiwen.position.set(s * 8.8, floorY + 21.35, 0);
-    root.add(chiwen);
+    const cwBody = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.75, 0.76), mats.goldMetal);
+    cwBody.position.set(s * 8.85, floorY + 21.45, 0);
+    root.add(cwBody);
+    const cwTail = new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.15, 6), mats.goldMetal);
+    cwTail.position.set(s * 9.3, floorY + 22.35, 0);
+    cwTail.rotation.z = -s * 0.45;
+    root.add(cwTail);
   }
-
-  // 6. Imperial Courtyard Props: Bronze Incense Cauldron, Sundial, Glowing Palace Lanterns, Crimson Precinct Wall
-  for (const s of [-1, 1]) {
-    // Gilded bronze cauldron on marble plinth
-    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.85, 0.9, 12), mats.marble);
-    ped.position.set(s * 9.5, 5.45, 9.8);
-    root.add(ped);
-    const urn = new THREE.Mesh(new THREE.SphereGeometry(0.65, 16, 12), mats.goldMetal);
-    urn.position.set(s * 9.5, 6.25, 9.8);
-    root.add(urn);
-
-    // Palace lanterns hanging under front colonnade eaves
-    for (const lx of [-12, -6, 6, 12]) {
-      const lan = new THREE.Mesh(new THREE.SphereGeometry(0.38, 12, 10), mats.lanternMat);
-      lan.scale.set(0.9, 1.25, 0.9);
-      lan.position.set(lx, floorY + 7.2, 8.2);
-      root.add(lan);
+  // Immortal & Mythical Beasts along all 4 lower & upper upturned eaves
+  const beastGeom = new THREE.ConeGeometry(0.18, 0.55, 6);
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      for (let bi = 0; bi < 6; bi++) {
+        const b = new THREE.Mesh(beastGeom, mats.goldMetal);
+        b.position.set(sx * (18.4 - bi * 0.55), floorY + 10.35 + bi * 0.14, sz * (10.7 - bi * 0.35));
+        root.add(b);
+      }
     }
   }
 
-  // Distant Crimson Palace Enclosure Walls (朱红宫墙)
-  const wallBack = new THREE.Mesh(new THREE.BoxGeometry(118, 6.5, 2.2), mats.vermilion);
-  wallBack.position.set(0, 3.25, -42);
+  // 6. Handcrafted Multi-Part Hexagonal Imperial Silk Palace Lanterns (16 盏精雕红木绢纱六角宫灯!)
+  const hangingXs = [-14.0, -10.9, -7.8, -4.7, -1.55, 1.55, 4.7, 7.8, 10.9, 14.0];
+  for (const lx of hangingXs) {
+    const lan = createDetailedPalaceLantern(
+      mats.lanternSilk,
+      mats.darkWood,
+      mats.goldMetal,
+      mats.tasselMat,
+      mats.haloMat,
+      0.92
+    );
+    lan.group.position.set(lx, floorY + 6.95, 8.25);
+    root.add(lan.group);
+    anim.tassels.push(lan.tasselPivot);
+    anim.halos.push(lan.halo);
+  }
+  // Real warm amber PointLights illuminating the front colonnade, stairs & courtyard!
+  for (const lx of [-11, 0, 11]) {
+    const pl = new THREE.PointLight(0xff932e, 14, 34, 1.6);
+    pl.position.set(lx, floorY + 6.4, 9.2);
+    root.add(pl);
+    anim.lanternLights.push(pl);
+  }
+
+  // 8 Standing Marble & Bronze Courtyard Palace Lamp Posts lining the Imperial Avenue
+  for (const lz of [25, 34, 43, 52]) {
+    for (const sx of [-1, 1]) {
+      const post = createCourtyardLampPost(
+        mats.marble,
+        mats.darkWood,
+        mats.goldMetal,
+        mats.lanternSilk,
+        mats.tasselMat,
+        mats.haloMat
+      );
+      post.group.position.set(sx * 5.2, 0, lz);
+      post.group.rotation.y = sx > 0 ? -Math.PI / 2 : Math.PI / 2;
+      root.add(post.group);
+      anim.tassels.push(post.tasselPivot);
+      anim.halos.push(post.halo);
+    }
+  }
+  for (const lz of [29, 47]) {
+    const pl = new THREE.PointLight(0xff8e2b, 10, 26, 1.7);
+    pl.position.set(0, 3.8, lz);
+    root.add(pl);
+    anim.lanternLights.push(pl);
+  }
+
+  // 7. Imperial Bronze Treasures (鎏金太平铜缸、日晷、铜鹤与焚香青烟)
+  for (const s of [-1, 1]) {
+    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.92, 0.9, 12), mats.marble);
+    ped.position.set(s * 9.8, 5.45, 9.6);
+    ped.castShadow = true;
+    root.add(ped);
+    const vat = new THREE.Mesh(new THREE.SphereGeometry(0.74, 20, 14), mats.goldMetal);
+    vat.scale.set(1.0, 0.82, 1.0);
+    vat.position.set(s * 9.8, 6.28, 9.6);
+    vat.castShadow = true;
+    root.add(vat);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.08, 10, 24), mats.goldMetal);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.set(s * 9.8, 6.82, 9.6);
+    root.add(rim);
+  }
+  // Imperial Sundial (汉白玉日晷) on East Wing
+  const sdBase = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.72, 1.15, 8), mats.marble);
+  sdBase.position.set(14.5, 5.58, 9.4);
+  root.add(sdBase);
+  const sdDial = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 0.14, 24), mats.marble);
+  sdDial.position.set(14.5, 6.45, 9.4);
+  sdDial.rotation.x = 0.72;
+  root.add(sdDial);
+  const sdNeedle = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.25, 8), mats.bronzeMat);
+  sdNeedle.position.set(14.5, 6.45, 9.4);
+  sdNeedle.rotation.x = 0.72;
+  root.add(sdNeedle);
+
+  // Subtle Drifting Incense Wisps rising from the 2 Bronze Cauldrons
+  const incCnt = 90;
+  const incPos = new Float32Array(incCnt * 3);
+  for (let i = 0; i < incCnt; i++) {
+    const side = i % 2 === 0 ? 1 : -1;
+    incPos[i * 3] = side * 9.8 + (Math.random() - 0.5) * 0.6;
+    incPos[i * 3 + 1] = 6.9 + Math.random() * 5.2;
+    incPos[i * 3 + 2] = 9.6 + (Math.random() - 0.5) * 0.6;
+  }
+  const incGeom = new THREE.BufferGeometry();
+  incGeom.setAttribute("position", new THREE.BufferAttribute(incPos, 3));
+  const incPts = new THREE.Points(
+    incGeom,
+    new THREE.PointsMaterial({ color: 0xffe4b5, size: 0.42, transparent: true, opacity: 0.28, depthWrite: false })
+  );
+  root.add(incPts);
+  anim.incensePos = incPos;
+  anim.incenseGeom = incGeom;
+
+  // 8. Distant Crimson Palace Enclosure Walls (朱红宫墙 + 鎏金瓦顶)
+  const wallBack = new THREE.Mesh(new THREE.BoxGeometry(122, 6.8, 2.4), mats.vermilion);
+  wallBack.position.set(0, 3.4, -44);
   root.add(wallBack);
-  const wallCapBack = new THREE.Mesh(new THREE.BoxGeometry(120, 0.9, 2.8), mats.goldRoof);
-  wallCapBack.position.set(0, 6.85, -42);
+  const wallCapBack = new THREE.Mesh(new THREE.BoxGeometry(124, 1.0, 3.0), mats.goldRoof);
+  wallCapBack.position.set(0, 7.15, -44);
   root.add(wallCapBack);
   for (const s of [-1, 1]) {
-    const wallSide = new THREE.Mesh(new THREE.BoxGeometry(2.2, 6.5, 100), mats.vermilion);
-    wallSide.position.set(s * 58, 3.25, 8);
+    const wallSide = new THREE.Mesh(new THREE.BoxGeometry(2.4, 6.8, 108), mats.vermilion);
+    wallSide.position.set(s * 60, 3.4, 10);
     root.add(wallSide);
-    const capSide = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.9, 102), mats.goldRoof);
-    capSide.position.set(s * 58, 6.85, 8);
+    const capSide = new THREE.Mesh(new THREE.BoxGeometry(3.0, 1.0, 110), mats.goldRoof);
+    capSide.position.set(s * 60, 7.15, 10);
     root.add(capSide);
   }
 }
 
-function buildQinianHallScene(
-  root: THREE.Group,
-  mats: {
-    marble: THREE.MeshStandardMaterial;
-    vermilion: THREE.MeshStandardMaterial;
-    azureRoof: THREE.MeshStandardMaterial;
-    hexi: THREE.MeshStandardMaterial;
-    door: THREE.MeshStandardMaterial;
-    goldMetal: THREE.MeshStandardMaterial;
-    courtyard: THREE.MeshStandardMaterial;
-    lanternMat: THREE.MeshStandardMaterial;
-    pineMat: THREE.MeshStandardMaterial;
-    barkMat: THREE.MeshStandardMaterial;
-  }
-) {
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), mats.courtyard);
+function buildQinianHallScene(root: THREE.Group, mats: PalaceMaterials, anim: AnimatedRefs) {
+  const dummy = new THREE.Object3D();
+
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(175, 175), mats.courtyard);
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   root.add(ground);
 
-  // 3-Tier Concentric Circular White Marble Qigu Altar (三层汉白玉祈谷坛)
+  // 3-Tier Concentric Circular White Marble Qigu Altar + Solid Curved Railings + Lotus Posts + Waterspouts
   const tiers = [
     { r: 22.5, h: 1.65, y: 0.825 },
     { r: 18.6, h: 1.65, y: 2.475 },
     { r: 14.8, h: 1.65, y: 4.125 },
   ];
-  const postGeom = new THREE.BoxGeometry(0.26, 1.0, 0.26);
   const postPos: THREE.Vector3[] = [];
   for (const t of tiers) {
-    const cyl = new THREE.Mesh(new THREE.CylinderGeometry(t.r, t.r + 0.3, t.h, 64), mats.marble);
+    const cyl = new THREE.Mesh(new THREE.CylinderGeometry(t.r, t.r + 0.32, t.h, 72), mats.marble);
     cyl.position.set(0, t.y, 0);
     cyl.castShadow = true;
     cyl.receiveShadow = true;
     root.add(cyl);
 
-    const nPosts = Math.round(t.r * 3.0);
-    const topY = t.y + t.h * 0.5 + 0.5;
+    // Circular marble balustrade ring (open at south staircase)
+    const railRing = new THREE.Mesh(
+      new THREE.CylinderGeometry(t.r - 0.34, t.r - 0.34, 0.72, 64, 1, true, 0.18, Math.PI * 2 - 0.36),
+      mats.marble
+    );
+    railRing.position.set(0, t.y + t.h * 0.5 + 0.36, 0);
+    railRing.material = mats.marble.clone();
+    (railRing.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
+    root.add(railRing);
+
+    const nPosts = Math.round(t.r * 3.1);
+    const topY = t.y + t.h * 0.5 + 0.54;
     for (let i = 0; i < nPosts; i++) {
       const a = (i / nPosts) * Math.PI * 2;
-      // Leave south staircase opening around a = PI/2 (+Z)
       const z = Math.sin(a) * (t.r - 0.35);
       const x = Math.cos(a) * (t.r - 0.35);
-      if (z > 0 && Math.abs(x) < 3.6) continue;
+      if (z > 0 && Math.abs(x) < 3.7) continue;
       postPos.push(new THREE.Vector3(x, topY, z));
     }
   }
-  const instPosts = new THREE.InstancedMesh(postGeom, mats.marble, postPos.length);
-  const dummy = new THREE.Object3D();
+  const instPosts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.26, 1.08, 0.26), mats.marble, postPos.length);
+  const instCaps = new THREE.InstancedMesh(new THREE.SphereGeometry(0.16, 8, 8), mats.marble, postPos.length);
   postPos.forEach((p, i) => {
     dummy.position.copy(p);
+    dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     instPosts.setMatrixAt(i, dummy.matrix);
+    dummy.position.set(p.x, p.y + 0.6, p.z);
+    dummy.updateMatrix();
+    instCaps.setMatrixAt(i, dummy.matrix);
   });
-  root.add(instPosts);
+  root.add(instPosts, instCaps);
 
-  // Walkable South Staircase onto Qigu Altar
-  for (let i = 0; i < 20; i++) {
-    const frac = (i + 1) / 20;
+  // Walkable South Staircase + Carved Marble Dragon Ramp
+  for (let i = 0; i < 22; i++) {
+    const frac = (i + 1) / 22;
     const sy = frac * 4.95;
     const sz = 26.2 - frac * 11.8;
-    const step = new THREE.Mesh(new THREE.BoxGeometry(6.8, sy, 0.62), mats.marble);
+    const step = new THREE.Mesh(new THREE.BoxGeometry(7.0, sy, 0.58), mats.marble);
     step.position.set(0, sy * 0.5, sz);
     step.receiveShadow = true;
     root.add(step);
   }
+  const ramp = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.22, 12.6), mats.dragonRamp);
+  ramp.position.set(0, 2.65, 20.3);
+  ramp.rotation.x = Math.atan2(4.95, 11.8);
+  root.add(ramp);
 
-  // Circular Vermilion Hall + 24 Outer Pillars + Carved Doors
+  // Circular Vermilion Hall + 24 Pillars + 1024px Glowing Lattice Doors
   const floorY = 4.95;
-  const hallCore = new THREE.Mesh(new THREE.CylinderGeometry(9.4, 9.4, 6.8, 36), mats.door);
-  hallCore.position.set(0, floorY + 3.4, 0);
+  const hallCore = new THREE.Mesh(new THREE.CylinderGeometry(9.4, 9.4, 6.9, 44), mats.door);
+  hallCore.position.set(0, floorY + 3.45, 0);
   hallCore.castShadow = true;
   root.add(hallCore);
 
-  const colGeom = new THREE.CylinderGeometry(0.36, 0.38, 7.0, 14);
-  const instCols = new THREE.InstancedMesh(colGeom, mats.vermilion, 24);
+  const instCols = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.36, 0.39, 7.1, 16), mats.vermilion, 24);
+  const instPlinths = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.52, 0.58, 0.34, 14), mats.marble, 24);
   for (let i = 0; i < 24; i++) {
     const a = (i / 24) * Math.PI * 2;
-    dummy.position.set(Math.cos(a) * 10.3, floorY + 3.5, Math.sin(a) * 10.3);
+    dummy.position.set(Math.cos(a) * 10.35, floorY + 3.55, Math.sin(a) * 10.35);
+    dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     instCols.setMatrixAt(i, dummy.matrix);
+    dummy.position.set(Math.cos(a) * 10.35, floorY + 0.17, Math.sin(a) * 10.35);
+    dummy.updateMatrix();
+    instPlinths.setMatrixAt(i, dummy.matrix);
   }
   instCols.castShadow = true;
-  root.add(instCols);
+  root.add(instCols, instPlinths);
 
-  // Hexi Dougong Frieze Ring
-  const frieze1 = new THREE.Mesh(new THREE.CylinderGeometry(10.8, 10.6, 1.3, 40), mats.hexi);
-  frieze1.position.set(0, floorY + 7.2, 0);
+  // 1024px Hexi Dougong Frieze Ring + "祈年殿" Royal Plaque
+  const frieze1 = new THREE.Mesh(new THREE.CylinderGeometry(10.85, 10.65, 1.35, 48), mats.hexi);
+  frieze1.position.set(0, floorY + 7.25, 0);
   root.add(frieze1);
 
-  // Triple-Eave Royal Azure Conical Roofs (三重檐霁蓝琉璃瓦)
-  const roof1 = new THREE.Mesh(createCurvedConeRoofGeometry(13.2, 8.6, 4.4), mats.azureRoof);
-  roof1.position.set(0, floorY + 7.7, 0);
+  const plaque = new THREE.Mesh(new THREE.BoxGeometry(3.8, 1.85, 0.22), mats.plaqueQinian);
+  plaque.position.set(0, floorY + 12.7, 8.25);
+  plaque.rotation.x = 0.12;
+  root.add(plaque);
+
+  // Triple-Eave 1024px Royal Azure Conical Roofs
+  const roof1 = new THREE.Mesh(createCurvedConeRoofGeometry(13.4, 8.6, 4.45), mats.azureRoof);
+  roof1.position.set(0, floorY + 7.72, 0);
   roof1.castShadow = true;
   root.add(roof1);
 
-  const midWall = new THREE.Mesh(new THREE.CylinderGeometry(7.9, 7.9, 2.2, 32), mats.vermilion);
-  midWall.position.set(0, floorY + 12.6, 0);
+  const midWall = new THREE.Mesh(new THREE.CylinderGeometry(7.95, 7.95, 2.25, 36), mats.vermilion);
+  midWall.position.set(0, floorY + 12.65, 0);
   root.add(midWall);
 
-  const frieze2 = new THREE.Mesh(new THREE.CylinderGeometry(8.3, 8.2, 0.9, 32), mats.hexi);
-  frieze2.position.set(0, floorY + 13.8, 0);
+  const frieze2 = new THREE.Mesh(new THREE.CylinderGeometry(8.35, 8.25, 0.95, 36), mats.hexi);
+  frieze2.position.set(0, floorY + 13.85, 0);
   root.add(frieze2);
 
-  const roof2 = new THREE.Mesh(createCurvedConeRoofGeometry(10.3, 5.8, 4.2), mats.azureRoof);
-  roof2.position.set(0, floorY + 14.1, 0);
+  const roof2 = new THREE.Mesh(createCurvedConeRoofGeometry(10.45, 5.8, 4.25), mats.azureRoof);
+  roof2.position.set(0, floorY + 14.15, 0);
   roof2.castShadow = true;
   root.add(roof2);
 
-  const topDrum = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 5.2, 1.6, 28), mats.hexi);
-  topDrum.position.set(0, floorY + 18.6, 0);
+  const topDrum = new THREE.Mesh(new THREE.CylinderGeometry(5.25, 5.25, 1.65, 32), mats.hexi);
+  topDrum.position.set(0, floorY + 18.65, 0);
   root.add(topDrum);
 
-  const roof3 = new THREE.Mesh(createCurvedConeRoofGeometry(7.3, 0.45, 5.2), mats.azureRoof);
-  roof3.position.set(0, floorY + 19.2, 0);
+  const roof3 = new THREE.Mesh(createCurvedConeRoofGeometry(7.45, 0.45, 5.25), mats.azureRoof);
+  roof3.position.set(0, floorY + 19.25, 0);
   roof3.castShadow = true;
   root.add(roof3);
 
   // Gilded Finial Spire (鎏金宝顶)
-  const finial = new THREE.Mesh(new THREE.SphereGeometry(0.95, 20, 16), mats.goldMetal);
-  finial.scale.set(0.9, 1.65, 0.9);
-  finial.position.set(0, floorY + 25.1, 0);
+  const finial = new THREE.Mesh(new THREE.SphereGeometry(0.98, 24, 18), mats.goldMetal);
+  finial.scale.set(0.92, 1.72, 0.92);
+  finial.position.set(0, floorY + 25.15, 0);
   root.add(finial);
 
-  // Surrounding Ancient Ming Cypress Forest (明清古柏林海)
-  const nTrees = 44;
-  const trunkInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.32, 0.48, 3.4, 8), mats.barkMat, nTrees);
-  const crownInst = new THREE.InstancedMesh(new THREE.ConeGeometry(2.4, 7.5, 10), mats.pineMat, nTrees);
+  // 12 Ringing Hexagonal Silk Palace Lanterns under Lower Eave + Standing Courtyard Lamp Posts
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2 + Math.PI / 12;
+    const lan = createDetailedPalaceLantern(
+      mats.lanternSilk,
+      mats.darkWood,
+      mats.goldMetal,
+      mats.tasselMat,
+      mats.haloMat,
+      0.86
+    );
+    lan.group.position.set(Math.cos(a) * 11.4, floorY + 6.4, Math.sin(a) * 11.4);
+    root.add(lan.group);
+    anim.tassels.push(lan.tasselPivot);
+    anim.halos.push(lan.halo);
+  }
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    const pl = new THREE.PointLight(0xff932e, 14, 30, 1.6);
+    pl.position.set(Math.cos(a) * 12.5, floorY + 5.8, Math.sin(a) * 12.5);
+    root.add(pl);
+    anim.lanternLights.push(pl);
+  }
+  for (const lz of [30, 39, 48]) {
+    for (const sx of [-1, 1]) {
+      const post = createCourtyardLampPost(
+        mats.marble,
+        mats.darkWood,
+        mats.goldMetal,
+        mats.lanternSilk,
+        mats.tasselMat,
+        mats.haloMat
+      );
+      post.group.position.set(sx * 4.8, 0, lz);
+      post.group.rotation.y = sx > 0 ? -Math.PI / 2 : Math.PI / 2;
+      root.add(post.group);
+      anim.tassels.push(post.tasselPivot);
+      anim.halos.push(post.halo);
+    }
+  }
+
+  // Surrounding Ancient Ming Cypress Forest (Multi-tier layered pine crowns!)
+  const nTrees = 48;
+  const trunkInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.32, 0.5, 3.6, 8), mats.barkMat, nTrees);
+  const crownLow = new THREE.InstancedMesh(new THREE.ConeGeometry(2.7, 5.2, 10), mats.pineMat, nTrees);
+  const crownTop = new THREE.InstancedMesh(new THREE.ConeGeometry(2.0, 5.0, 10), mats.pineMat, nTrees);
   for (let i = 0; i < nTrees; i++) {
     const a = (i / nTrees) * Math.PI * 2;
-    const rad = 34 + (i % 3) * 7.5;
+    const rad = 34 + (i % 3) * 7.8;
     const x = Math.cos(a) * rad;
     const z = Math.sin(a) * rad;
-    if (z > 24 && Math.abs(x) < 7) continue;
-    dummy.position.set(x, 1.7, z);
+    if (z > 24 && Math.abs(x) < 7.5) continue;
+    const sc = 0.85 + (i % 4) * 0.14;
+    dummy.position.set(x, 1.8, z);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     trunkInst.setMatrixAt(i, dummy.matrix);
-    dummy.position.set(x, 6.2, z);
-    dummy.scale.set(0.85 + (i % 3) * 0.2, 0.9 + (i % 4) * 0.14, 0.85 + (i % 3) * 0.2);
+    dummy.position.set(x, 4.8, z);
+    dummy.scale.set(sc, sc, sc);
     dummy.updateMatrix();
-    crownInst.setMatrixAt(i, dummy.matrix);
+    crownLow.setMatrixAt(i, dummy.matrix);
+    dummy.position.set(x, 7.6, z);
+    dummy.scale.set(sc * 0.95, sc * 1.05, sc * 0.95);
+    dummy.updateMatrix();
+    crownTop.setMatrixAt(i, dummy.matrix);
   }
-  crownInst.castShadow = true;
-  root.add(trunkInst, crownInst);
+  crownLow.castShadow = true;
+  crownTop.castShadow = true;
+  root.add(trunkInst, crownLow, crownTop);
+}
+
+// Procedural Sky Dome with smooth Zenith-to-Horizon Gradient + Glowing Sun/Moon Disc
+function createSkyDome(weather: WeatherMood): THREE.Mesh {
+  const c = document.createElement("canvas");
+  c.width = 64;
+  c.height = 512;
+  const ctx = c.getContext("2d")!;
+  const g = ctx.createLinearGradient(0, 0, 0, 512);
+  if (weather === "dawn") {
+    g.addColorStop(0.0, "#121633");
+    g.addColorStop(0.35, "#3b2848");
+    g.addColorStop(0.55, "#b4533c");
+    g.addColorStop(0.7, "#f5a552");
+    g.addColorStop(1.0, "#4a2c24");
+  } else if (weather === "noon") {
+    g.addColorStop(0.0, "#1d4ed8");
+    g.addColorStop(0.45, "#60a5fa");
+    g.addColorStop(0.68, "#bae6fd");
+    g.addColorStop(1.0, "#94a3b8");
+  } else if (weather === "snow") {
+    g.addColorStop(0.0, "#334155");
+    g.addColorStop(0.5, "#64748b");
+    g.addColorStop(0.72, "#94a3b8");
+    g.addColorStop(1.0, "#475569");
+  } else {
+    g.addColorStop(0.0, "#020512");
+    g.addColorStop(0.45, "#0a122e");
+    g.addColorStop(0.68, "#1e1b38");
+    g.addColorStop(1.0, "#09080f");
+  }
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 512);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.Mesh(
+    new THREE.SphereGeometry(240, 32, 24),
+    new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, depthWrite: false })
+  );
 }
 
 export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [monument, setMonument] = useState<GameMonument>("taihe");
-  const [weather, setWeather] = useState<WeatherMood>("dawn");
+  const [weather, setWeather] = useState<WeatherMood>("lantern");
+  const [ultraRes, setUltraRes] = useState(true);
   const [fpMode, setFpMode] = useState(false);
   const [camPosText, setCamPosText] = useState("X: 0.0  Y: 7.0  Z: 34.0");
 
@@ -610,10 +837,9 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
   const controlsRef = useRef<OrbitControls | null>(null);
   const fpAnglesRef = useRef({ yaw: 0, pitch: -0.05 });
 
-  // Ground elevation collision function so player walks smoothly UP the 3-tier marble stairs!
   const getGroundY = (x: number, z: number, mon: GameMonument): number => {
     if (mon === "taihe") {
-      if (Math.abs(x) <= 4.3 && z >= 10.2 && z <= 21.8) {
+      if (Math.abs(x) <= 4.35 && z >= 10.2 && z <= 21.8) {
         const frac = Math.min(1, Math.max(0, (21.8 - z) / 11.6));
         return frac * 5.0;
       }
@@ -623,7 +849,7 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
       return 0.0;
     } else {
       const r = Math.hypot(x, z);
-      if (Math.abs(x) <= 3.5 && z >= 14.2 && z <= 26.4) {
+      if (Math.abs(x) <= 3.55 && z >= 14.2 && z <= 26.4) {
         const frac = Math.min(1, Math.max(0, (26.4 - z) / 12.2));
         return frac * 4.95;
       }
@@ -639,37 +865,68 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
     if (!el) return;
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    const maxDpr = ultraRes ? 2.5 : 1.5;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     renderer.setSize(el.clientWidth, el.clientHeight);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = 1.18;
     el.appendChild(renderer.domElement);
 
+    const aniso = Math.min(16, renderer.capabilities.getMaxAnisotropy());
+
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(56, el.clientWidth / el.clientHeight, 0.2, 420);
-    camera.position.set(22, 13, 38);
+    const camera = new THREE.PerspectiveCamera(54, el.clientWidth / el.clientHeight, 0.18, 480);
+    camera.position.set(16, 10.5, 32);
     cameraRef.current = camera;
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.07;
-    controls.target.set(0, 8, 0);
+    controls.target.set(0, 8.2, 0);
     controls.maxPolarAngle = Math.PI * 0.495;
-    controls.minDistance = 6;
+    controls.minDistance = 4.5;
     controls.maxDistance = 95;
     controlsRef.current = controls;
 
-    // Lights
+    // Sky Dome + PMREM Environment Reflection Map for Realistic Glazed Ceramic Roofs & Gold
+    const skyDome = createSkyDome(weather);
+    scene.add(skyDome);
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envScene = new THREE.Scene();
+    envScene.add(createSkyDome(weather));
+    const envRT = pmrem.fromScene(envScene, 0.04);
+    scene.environment = envRT.texture;
+    pmrem.dispose();
+
+    // Starfield for Lantern Night
+    if (weather === "lantern") {
+      const starCnt = 900;
+      const starPos = new Float32Array(starCnt * 3);
+      for (let i = 0; i < starCnt; i++) {
+        const th = Math.random() * Math.PI * 2;
+        const ph = Math.acos(0.15 + Math.random() * 0.85);
+        const rad = 210;
+        starPos[i * 3] = rad * Math.sin(ph) * Math.cos(th);
+        starPos[i * 3 + 1] = rad * Math.cos(ph);
+        starPos[i * 3 + 2] = rad * Math.sin(ph) * Math.sin(th);
+      }
+      const sg = new THREE.BufferGeometry();
+      sg.setAttribute("position", new THREE.BufferAttribute(starPos, 3));
+      scene.add(new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xfef9c3, size: 1.4, sizeAttenuation: true })));
+    }
+
+    // Main Lighting
     const hemiLight = new THREE.HemisphereLight(0xffeacc, 0x3b2f2a, 1.15);
     scene.add(hemiLight);
     const sunLight = new THREE.DirectionalLight(0xfff0d4, 2.3);
     sunLight.position.set(36, 48, 34);
     sunLight.castShadow = true;
-    sunLight.shadow.mapSize.set(2048, 2048);
+    sunLight.shadow.mapSize.set(ultraRes ? 4096 : 2048, ultraRes ? 4096 : 2048);
+    sunLight.shadow.bias = -0.0004;
     sunLight.shadow.camera.near = 5;
-    sunLight.shadow.camera.far = 160;
+    sunLight.shadow.camera.far = 165;
     const sc = 56;
     sunLight.shadow.camera.left = -sc;
     sunLight.shadow.camera.right = sc;
@@ -677,108 +934,190 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
     sunLight.shadow.camera.bottom = -sc;
     scene.add(sunLight);
 
-    const lanternGlow = new THREE.PointLight(0xff8c24, 0, 52, 1.4);
-    lanternGlow.position.set(0, 12, 12);
-    scene.add(lanternGlow);
+    // 1024px Procedural PBR Textures (Color + Bump + Emissive + 16x Anisotropic Filtering)
+    const goldTilePbr = makeImperialTilePbr("gold", aniso, 14, 6);
+    const azureTilePbr = makeImperialTilePbr("azure", aniso, 16, 6);
+    const hexiPbr = makeHexiPolychromePbr(aniso);
+    const doorPbr = makeLatticeDoorPbr(aniso, 6);
+    const marblePbr = makeCarvedMarblePbr(aniso, 6, 3);
+    const rampPbr = makeDragonRampPbr(aniso);
+    const courtyardPbr = makeCourtyardFlagstonePbr(aniso);
+    const lanternSilkPbr = makePalaceLanternSilkPbr(aniso);
+    const haloTex = makeLanternHaloTexture();
 
-    // Materials with Procedural PBR Textures
-    const mats = {
-      marble: new THREE.MeshStandardMaterial({ map: makeMarbleTexture(), roughness: 0.48, metalness: 0.05 }),
-      vermilion: new THREE.MeshStandardMaterial({ color: 0xa81c1c, roughness: 0.55, metalness: 0.06 }),
+    const isNight = weather === "lantern";
+    const isDawnOrSnow = weather === "dawn" || weather === "snow";
+
+    const mats: PalaceMaterials = {
+      marble: new THREE.MeshStandardMaterial({
+        map: marblePbr.map,
+        bumpMap: marblePbr.bumpMap,
+        bumpScale: 0.06,
+        roughness: 0.44,
+        metalness: 0.04,
+      }),
+      dragonRamp: new THREE.MeshStandardMaterial({
+        map: rampPbr.map,
+        bumpMap: rampPbr.bumpMap,
+        bumpScale: 0.14,
+        roughness: 0.42,
+        metalness: 0.05,
+      }),
+      vermilion: new THREE.MeshStandardMaterial({
+        color: 0xa61b1b,
+        roughness: 0.48,
+        metalness: 0.08,
+      }),
+      darkWood: new THREE.MeshStandardMaterial({
+        color: 0x3b1210,
+        roughness: 0.42,
+        metalness: 0.12,
+      }),
       goldRoof: new THREE.MeshStandardMaterial({
-        map: makeTileTexture("#dfa010", "#fde047", "#9a6306"),
-        roughness: 0.28,
-        metalness: 0.35,
+        map: goldTilePbr.map,
+        bumpMap: goldTilePbr.bumpMap,
+        bumpScale: 0.14,
+        roughness: 0.22,
+        metalness: 0.42,
       }),
       azureRoof: new THREE.MeshStandardMaterial({
-        map: makeTileTexture("#1d4ed8", "#60a5fa", "#1e3a8a"),
-        roughness: 0.25,
-        metalness: 0.32,
+        map: azureTilePbr.map,
+        bumpMap: azureTilePbr.bumpMap,
+        bumpScale: 0.14,
+        roughness: 0.2,
+        metalness: 0.36,
       }),
-      hexi: new THREE.MeshStandardMaterial({ map: makeHexiDougongTexture(), roughness: 0.48, metalness: 0.14 }),
-      door: new THREE.MeshStandardMaterial({ map: makeLatticeDoorTexture(), roughness: 0.52, metalness: 0.1 }),
-      goldMetal: new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.22, metalness: 0.85 }),
-      courtyard: new THREE.MeshStandardMaterial({ map: makeCourtyardStoneTexture(), roughness: 0.88, metalness: 0.02 }),
-      lanternMat: new THREE.MeshStandardMaterial({
+      hexi: new THREE.MeshStandardMaterial({
+        map: hexiPbr.map,
+        bumpMap: hexiPbr.bumpMap,
+        bumpScale: 0.08,
+        roughness: 0.42,
+        metalness: 0.18,
+      }),
+      door: new THREE.MeshStandardMaterial({
+        map: doorPbr.map,
+        bumpMap: doorPbr.bumpMap,
+        bumpScale: 0.12,
+        emissive: new THREE.Color(0xff9c38),
+        emissiveMap: doorPbr.emissiveMap,
+        emissiveIntensity: isNight ? 1.55 : isDawnOrSnow ? 0.65 : 0.12,
+        roughness: 0.46,
+        metalness: 0.12,
+      }),
+      goldMetal: new THREE.MeshStandardMaterial({
+        color: 0xfacc15,
+        roughness: 0.2,
+        metalness: 0.88,
+      }),
+      bronzeMat: new THREE.MeshStandardMaterial({
+        color: 0x855c24,
+        roughness: 0.34,
+        metalness: 0.82,
+      }),
+      courtyard: new THREE.MeshStandardMaterial({
+        map: courtyardPbr.map,
+        bumpMap: courtyardPbr.bumpMap,
+        bumpScale: 0.09,
+        roughness: 0.86,
+        metalness: 0.03,
+      }),
+      lanternSilk: new THREE.MeshStandardMaterial({
+        map: lanternSilkPbr.map,
+        emissive: new THREE.Color(0xff7b1c),
+        emissiveMap: lanternSilkPbr.emissiveMap,
+        emissiveIntensity: isNight ? 2.8 : isDawnOrSnow ? 1.45 : 0.45,
+        roughness: 0.48,
+        metalness: 0.02,
+      }),
+      tasselMat: new THREE.MeshStandardMaterial({
         color: 0xdc2626,
-        emissive: 0xff6b1a,
-        emissiveIntensity: 0.3,
-        roughness: 0.4,
+        roughness: 0.65,
+      }),
+      haloMat: new THREE.SpriteMaterial({
+        map: haloTex,
+        color: 0xffb347,
+        transparent: true,
+        opacity: isNight ? 0.78 : isDawnOrSnow ? 0.38 : 0.08,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
       }),
       pineMat: new THREE.MeshStandardMaterial({ color: 0x165e33, roughness: 0.88 }),
       barkMat: new THREE.MeshStandardMaterial({ color: 0x4b3324, roughness: 0.95 }),
+      plaqueTaihe: new THREE.MeshStandardMaterial({
+        map: makeImperialPlaqueTexture("太和殿", aniso),
+        roughness: 0.32,
+        metalness: 0.35,
+      }),
+      plaqueQinian: new THREE.MeshStandardMaterial({
+        map: makeImperialPlaqueTexture("祈年殿", aniso),
+        roughness: 0.32,
+        metalness: 0.35,
+      }),
     };
 
+    const animRefs: AnimatedRefs = { tassels: [], halos: [], lanternLights: [] };
     const monumentGroup = new THREE.Group();
     scene.add(monumentGroup);
     if (monument === "taihe") {
-      buildTaiheHallScene(monumentGroup, mats);
+      buildTaiheHallScene(monumentGroup, mats, animRefs);
     } else {
-      buildQinianHallScene(monumentGroup, mats);
+      buildQinianHallScene(monumentGroup, mats, animRefs);
     }
 
-    // Animated Snowfall Particles (for Snow Mood)
-    const snowCnt = 1800;
+    // Animated Snowfall Particles
+    const snowCnt = 2200;
     const snowPos = new Float32Array(snowCnt * 3);
     for (let i = 0; i < snowCnt; i++) {
-      snowPos[i * 3] = (Math.random() - 0.5) * 120;
+      snowPos[i * 3] = (Math.random() - 0.5) * 125;
       snowPos[i * 3 + 1] = Math.random() * 48;
-      snowPos[i * 3 + 2] = (Math.random() - 0.5) * 120;
+      snowPos[i * 3 + 2] = (Math.random() - 0.5) * 125;
     }
     const snowGeom = new THREE.BufferGeometry();
     snowGeom.setAttribute("position", new THREE.BufferAttribute(snowPos, 3));
     const snowPts = new THREE.Points(
       snowGeom,
-      new THREE.PointsMaterial({ color: 0xffffff, size: 0.35, transparent: true, opacity: 0.85 })
+      new THREE.PointsMaterial({ color: 0xffffff, size: 0.32, transparent: true, opacity: 0.85 })
     );
     snowPts.visible = weather === "snow";
     scene.add(snowPts);
 
-    // Apply Atmosphere & Lighting Preset
+    // Apply Atmosphere Lighting & Fog
     if (weather === "dawn") {
-      scene.background = new THREE.Color(0x2d1e2f);
-      scene.fog = new THREE.FogExp2(0x3a2531, 0.0065);
-      sunLight.color.setHex(0xffc77d);
+      scene.fog = new THREE.FogExp2(0x3a2531, 0.0055);
+      sunLight.color.setHex(0xffc982);
       sunLight.intensity = 2.4;
       sunLight.position.set(42, 26, 36);
       hemiLight.color.setHex(0xffd7a8);
-      hemiLight.intensity = 1.1;
-      lanternGlow.intensity = 6;
-      mats.lanternMat.emissiveIntensity = 0.8;
+      hemiLight.intensity = 1.05;
+      animRefs.lanternLights.forEach((l) => (l.intensity = 10));
     } else if (weather === "noon") {
-      scene.background = new THREE.Color(0x5b9bd5);
-      scene.fog = new THREE.FogExp2(0x7eb2df, 0.0042);
+      scene.fog = new THREE.FogExp2(0x8bbde6, 0.0036);
       sunLight.color.setHex(0xfffaf0);
-      sunLight.intensity = 2.6;
+      sunLight.intensity = 2.75;
       sunLight.position.set(22, 60, 28);
       hemiLight.color.setHex(0xdbeafe);
       hemiLight.intensity = 1.3;
-      lanternGlow.intensity = 0;
-      mats.lanternMat.emissiveIntensity = 0.1;
+      animRefs.lanternLights.forEach((l) => (l.intensity = 1.5));
     } else if (weather === "snow") {
-      scene.background = new THREE.Color(0x3b4859);
-      scene.fog = new THREE.FogExp2(0x4b5a6e, 0.011);
+      scene.fog = new THREE.FogExp2(0x4b5a6e, 0.0092);
       sunLight.color.setHex(0xe2e8f0);
       sunLight.intensity = 1.65;
       sunLight.position.set(-20, 44, 30);
       hemiLight.color.setHex(0xcbd5e1);
       hemiLight.intensity = 1.35;
-      lanternGlow.intensity = 10;
-      mats.lanternMat.emissiveIntensity = 1.2;
+      animRefs.lanternLights.forEach((l) => (l.intensity = 14));
     } else {
       // Lantern Night (元宵灯夜)
-      scene.background = new THREE.Color(0x090b18);
-      scene.fog = new THREE.FogExp2(0x0c1024, 0.0085);
+      scene.fog = new THREE.FogExp2(0x0a0e22, 0.0068);
       sunLight.color.setHex(0x8bb4ff);
-      sunLight.intensity = 0.72;
+      sunLight.intensity = 0.65;
       sunLight.position.set(-30, 46, -24);
-      hemiLight.color.setHex(0x2c3c6b);
-      hemiLight.intensity = 0.65;
-      lanternGlow.intensity = 38;
-      mats.lanternMat.emissiveIntensity = 3.2;
+      hemiLight.color.setHex(0x283660);
+      hemiLight.intensity = 0.58;
+      animRefs.lanternLights.forEach((l) => (l.intensity = 24));
     }
 
-    // Keyboard + Mouse-Drag First-Person Game Controls
+    // First-Person Controls
     const keys = new Set<string>();
     let draggingFp = false;
     let lastMx = 0;
@@ -833,12 +1172,42 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
     const animate = (now: number) => {
       const dt = Math.min(0.06, (now - prev) / 1000);
       prev = now;
+      const tSec = now * 0.001;
 
+      // Gentle breeze swaying all palace lantern silk tassels + subtle warm candlelight flicker!
+      for (let i = 0; i < animRefs.tassels.length; i++) {
+        animRefs.tassels[i].rotation.z = Math.sin(tSec * 2.1 + i * 0.7) * 0.14;
+        animRefs.tassels[i].rotation.x = Math.cos(tSec * 1.6 + i * 0.9) * 0.08;
+      }
+      if (isNight || isDawnOrSnow) {
+        const baseI = isNight ? 24 : isDawnOrSnow ? 12 : 1.5;
+        for (let i = 0; i < animRefs.lanternLights.length; i++) {
+          animRefs.lanternLights[i].intensity = baseI * (0.94 + 0.08 * Math.sin(tSec * 5.2 + i * 1.9));
+        }
+      }
+
+      // Drifting incense smoke wisps
+      if (animRefs.incensePos && animRefs.incenseGeom) {
+        const arr = animRefs.incensePos;
+        for (let i = 0; i < arr.length / 3; i++) {
+          arr[i * 3 + 1] += dt * 0.65;
+          arr[i * 3] += Math.sin(tSec * 1.2 + i) * dt * 0.12;
+          if (arr[i * 3 + 1] > 12.2) {
+            const side = i % 2 === 0 ? 1 : -1;
+            arr[i * 3] = side * 9.8 + (Math.random() - 0.5) * 0.4;
+            arr[i * 3 + 1] = 6.95;
+            arr[i * 3 + 2] = 9.6 + (Math.random() - 0.5) * 0.4;
+          }
+        }
+        animRefs.incenseGeom.attributes.position.needsUpdate = true;
+      }
+
+      // Falling snow
       if (snowPts.visible) {
         const arr = snowGeom.attributes.position.array as Float32Array;
         for (let i = 0; i < snowCnt; i++) {
           arr[i * 3 + 1] -= dt * 4.2;
-          arr[i * 3] += Math.sin(now * 0.001 + i) * dt * 0.6;
+          arr[i * 3] += Math.sin(tSec + i) * dt * 0.65;
           if (arr[i * 3 + 1] < 0) arr[i * 3 + 1] = 46;
         }
         snowGeom.attributes.position.needsUpdate = true;
@@ -846,7 +1215,7 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
 
       if (fpModeRef.current) {
         controls.enabled = false;
-        const speed = (keys.has("ShiftLeft") || keys.has("ShiftRight") ? 18 : 9.5) * dt;
+        const speed = (keys.has("ShiftLeft") || keys.has("ShiftRight") ? 18 : 9.0) * dt;
         const { yaw, pitch } = fpAnglesRef.current;
         const fwd = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
         const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
@@ -856,8 +1225,8 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
         if (keys.has("KeyD") || keys.has("ArrowRight")) camera.position.addScaledVector(right, speed);
         if (keys.has("KeyA") || keys.has("ArrowLeft")) camera.position.addScaledVector(right, -speed);
 
-        camera.position.x = Math.max(-54, Math.min(54, camera.position.x));
-        camera.position.z = Math.max(-38, Math.min(62, camera.position.z));
+        camera.position.x = Math.max(-56, Math.min(56, camera.position.x));
+        camera.position.z = Math.max(-40, Math.min(64, camera.position.z));
 
         const groundY = getGroundY(camera.position.x, camera.position.z, monumentRef.current) + 1.85;
         if (keys.has("KeyE") || keys.has("Space")) {
@@ -886,7 +1255,7 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
           fps,
           primitives: `${(renderer.info.render.triangles / 1000).toFixed(1)}K tris`,
           drawCalls: renderer.info.render.calls,
-          vramNote: "云端 GPU 0 算力 (纯前端 WebGL)",
+          vramNote: `1024px PBR + ${aniso}×AF · 0 云端算力`,
         });
         setCamPosText(
           `X:${camera.position.x.toFixed(1)}  Y:${camera.position.y.toFixed(1)}  Z:${camera.position.z.toFixed(1)}`
@@ -905,11 +1274,12 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
       window.removeEventListener("mouseup", onMouseUp);
       window.removeEventListener("mousemove", onMouseMove);
       window.removeEventListener("resize", onResize);
+      envRT.dispose();
       controls.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === el) el.removeChild(renderer.domElement);
     };
-  }, [monument, weather, onPerf]);
+  }, [monument, weather, ultraRes, onPerf]);
 
   const jumpView = (pos: [number, number, number], target: [number, number, number], enterFp = false) => {
     setFpMode(enterFp);
@@ -937,10 +1307,10 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
       <aside className="side-panel side-left glass-hud">
         <div className="panel-header">
           <span style={{ color: "#fef08a", display: "flex", alignItems: "center", gap: 6 }}>
-            <Footprints size={15} /> 路线一 · 3D 游戏引擎漫游
+            <Footprints size={15} /> 路线一 · 超清 3D 游戏漫游
           </span>
           <span className="mono" style={{ fontSize: 10, color: "#34d399" }}>
-            0 云端算力
+            1024px PBR
           </span>
         </div>
         <div className="panel-body">
@@ -957,7 +1327,7 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
                   太和殿 · 紫禁城重檐庑殿
                 </div>
                 <div style={{ fontSize: 10.5, color: "#94a3b8", marginTop: 2 }}>
-                  三层汉白玉须弥座 · 36 朱红金柱 · 青绿和玺斗拱 · 飞檐翘角
+                  六角红木宫灯 · 九龙丹陛 · 螭首栏板 · 和玺金龙彩画 · 铜缸焚香
                 </div>
               </button>
               <button
@@ -968,7 +1338,7 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
                   祈年殿 · 天坛三重檐攒尖
                 </div>
                 <div style={{ fontSize: 10.5, color: "#94a3b8", marginTop: 2 }}>
-                  三层圆形汉白玉祈谷坛 · 霁蓝琉璃瓦 · 古柏林海
+                  环廊十二宫灯 · 霁蓝琉璃瓦 · 三层圆形祈谷坛 · 明清古柏
                 </div>
               </button>
             </div>
@@ -987,7 +1357,7 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
               </button>
               <button
                 className={`chip-btn ${!fpMode ? "on" : ""}`}
-                onClick={() => jumpView([22, 13, 38], [0, 8, 0], false)}
+                onClick={() => jumpView([16, 10.5, 32], [0, 8.2, 0], false)}
               >
                 <Eye size={13} /> 自由轨道环视
               </button>
@@ -996,20 +1366,20 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
 
           <div>
             <div className="sec-title">
-              <span>一键机位传送 · Viewpoints</span>
+              <span>精选特写机位 · Close-Up Views</span>
             </div>
             <div className="chip-grid">
-              <button className="chip-btn" onClick={() => jumpView([0, 1.85, 24], [0, 9, 0], true)}>
-                <Compass size={12} /> 步入丹陛台阶
+              <button className="chip-btn" onClick={() => jumpView([2.6, 6.85, 11.2], [1.5, 11.2, 8.2], true)}>
+                <Sparkles size={12} /> 宫灯与牌匾特写
               </button>
-              <button className="chip-btn" onClick={() => jumpView([8, 6.85, 11.5], [0, 13, 2], true)}>
-                <Sparkles size={12} /> 仰视斗拱飞檐
+              <button className="chip-btn" onClick={() => jumpView([0, 1.85, 24.5], [0, 7.5, 6], true)}>
+                <Compass size={12} /> 登九龙丹陛御路
               </button>
-              <button className="chip-btn" onClick={() => jumpView([28, 22, 34], [0, 8, 0], false)}>
+              <button className="chip-btn" onClick={() => jumpView([9.5, 6.85, 12.8], [5, 14.5, 6], true)}>
+                <Eye size={12} /> 仰视斗拱飞檐
+              </button>
+              <button className="chip-btn" onClick={() => jumpView([26, 20, 32], [0, 9, 0], false)}>
                 <Mountain size={12} /> 殿顶鸟瞰全景
-              </button>
-              <button className="chip-btn" onClick={() => jumpView([-20, 7, 26], [0, 10, 0], false)}>
-                <Eye size={12} /> 侧翼翘角特写
               </button>
             </div>
           </div>
@@ -1019,6 +1389,9 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
               <span>实时昼夜与天气 · Atmosphere</span>
             </div>
             <div className="chip-grid">
+              <button className={`chip-btn ${weather === "lantern" ? "on" : ""}`} onClick={() => setWeather("lantern")}>
+                <Sparkles size={13} /> 元宵灯夜
+              </button>
               <button className={`chip-btn ${weather === "dawn" ? "on" : ""}`} onClick={() => setWeather("dawn")}>
                 <Sunrise size={13} /> 晨曦金阳
               </button>
@@ -1028,18 +1401,20 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
               <button className={`chip-btn ${weather === "snow" ? "on" : ""}`} onClick={() => setWeather("snow")}>
                 <Snowflake size={13} /> 紫禁落雪
               </button>
-              <button className={`chip-btn ${weather === "lantern" ? "on" : ""}`} onClick={() => setWeather("lantern")}>
-                <Sparkles size={13} /> 元宵灯夜
-              </button>
             </div>
           </div>
 
-          <div className="info-box">
-            <div style={{ fontWeight: 700, color: "#fde047", marginBottom: 4 }}>技术特点（路线一）</div>
-            <div>• <strong>引擎：</strong>Three.js PBR + Canvas 彩画纹样 + InstancedMesh 斗拱</div>
-            <div>• <strong>碰撞：</strong>支持真实拾级而上登三层汉白玉丹陛</div>
-            <div>• <strong>云端算力：</strong><span style={{ color: "#34d399" }}>0 GPU（Cloudflare 纯静态托管）</span></div>
-            <div className="mono" style={{ marginTop: 5, fontSize: 10, color: "#94a3b8" }}>
+          <div className="info-box" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <label style={{ display: "flex", justifyContent: "space-between", fontSize: 11, cursor: "pointer" }}>
+              <span style={{ color: "#fde047", fontWeight: 700 }}>超清像素画质 (HiDPI + 4K 阴影)</span>
+              <input type="checkbox" checked={ultraRes} onChange={(e) => setUltraRes(e.target.checked)} />
+            </label>
+            <div style={{ fontSize: 10.5, color: "#cbd5e1", lineHeight: 1.5 }}>
+              • <strong>贴图升级：</strong>全部 1024px PBR + 凹凸法线 + 16×各向异性过滤 + 环境反射贴图
+              <br />• <strong>精雕宫灯：</strong>六角红木雕框 + 福寿彩绘绢纱自发光 + 随风摆动流苏 + 动态烛火暖光
+              <br />• <strong>细部构件：</strong>汉白玉栏板/螭首龙头、九龙御路、双层斗拱、太和殿御匾、铜缸青烟
+            </div>
+            <div className="mono" style={{ fontSize: 10, color: "#94a3b8" }}>
               {camPosText}
             </div>
           </div>
@@ -1050,15 +1425,15 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
         {fpMode ? (
           <>
             <span><span className="keycap">W A S D</span> 漫游登阶</span>
-            <span><span className="keycap">拖拽鼠标</span> 环顾四周</span>
+            <span><span className="keycap">拖拽鼠标</span> 环顾宫灯与斗拱</span>
             <span><span className="keycap">Shift</span> 疾行</span>
             <span><span className="keycap">E / Q</span> 凌空俯瞰</span>
           </>
         ) : (
           <>
             <span><span className="keycap">左键拖拽</span> 360° 环视</span>
-            <span><span className="keycap">滚轮</span> 缩放细节</span>
-            <span>点击左侧「第一人称漫游」像 3D 游戏一样走上太和殿丹陛</span>
+            <span><span className="keycap">滚轮</span> 贴近观察宫灯与和玺彩画</span>
+            <span>点击「宫灯与牌匾特写」近距离赏灯</span>
           </>
         )}
       </div>
