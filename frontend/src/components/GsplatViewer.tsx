@@ -547,13 +547,18 @@ export const GsplatViewer: React.FC<GsplatViewerProps> = ({ scenes, onSceneCreat
     window.addEventListener("resize", onResize);
 
     let rafId = 0;
+    const FRAME_INTERVAL_MS = 1000 / 24;
     let prev = performance.now();
     let frames = 0;
     let clock = prev;
 
     const animate = (now: number) => {
-      const dt = Math.min(0.06, (now - prev) / 1000);
-      prev = now;
+      rafId = requestAnimationFrame(animate);
+      if (document.hidden) return;
+      const elapsed = now - prev;
+      if (elapsed < FRAME_INTERVAL_MS - 1) return;
+      const dt = Math.min(0.08, elapsed / 1000);
+      prev = now - (elapsed % FRAME_INTERVAL_MS);
 
       if (fpRoamRef.current) {
         const dir = new THREE.Vector3();
@@ -596,10 +601,9 @@ export const GsplatViewer: React.FC<GsplatViewerProps> = ({ scenes, onSceneCreat
             ? `${(renderer.info.render.triangles / 1000).toFixed(1)}K tris (硬边网格)`
             : `${(cnt / 1000).toFixed(1)}K splats`,
           drawCalls: renderer.info.render.calls,
-          vramNote: isMesh ? "3DGS -> Screened Poisson 硬边网格" : "GPU 纹理索引排序 · 60 FPS",
+          vramNote: isMesh ? "24 FPS 省电 · Poisson 硬边网格" : "24 FPS 省电 · GPU 纹理索引排序",
         });
       }
-      rafId = requestAnimationFrame(animate);
     };
     rafId = requestAnimationFrame(animate);
 

@@ -12,10 +12,10 @@ export default function App() {
   const [aiModels, setAiModels] = useState<AiModelEntry[]>([]);
   const [gsScenes, setGsScenes] = useState<GsSceneEntry[]>([]);
   const [perf, setPerf] = useState<LivePerfStats>({
-    fps: 60,
+    fps: 24,
     primitives: "—",
     drawCalls: 0,
-    vramNote: "WebGL2 Ready",
+    vramNote: "24 FPS 省电模式",
   });
 
   useEffect(() => {

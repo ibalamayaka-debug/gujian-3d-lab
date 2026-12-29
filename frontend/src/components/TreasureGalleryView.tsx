@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { Eye, Gem, Lamp, RotateCw, Sparkles, Sun, ZoomIn } from "lucide-react";
 import type { LivePerfStats, TreasureId, TreasureLightMood } from "../types";
 import {
@@ -41,26 +42,28 @@ const TREASURE_CATALOG: TreasureMeta[] = [
     dynasty: "清代（光绪）",
     material: "天然翡翠（半白半翠巧色雕）",
     dimensions: "长 18.7 cm · 宽 9.1 cm · 厚 5.07 cm",
-    highlight: "利用翡翠天然白绿分色雕出洁白菜帮与翠绿卷叶，叶梢巧雕螽斯与蝗虫，寓意清白多子。",
+    highlight:
+      "基于台北故宫官方 OpenData 馆藏实拍图，经云端 L4 GPU Hunyuan3D-2 生成 4.2 万面实景贴图 3D 网格，完整还原白玉菜帮、翠绿卷叶、叶梢螽斯与雕花木座。",
     closeupLabel: "菜叶与螽斯微距",
-    defaultCam: [3.2, 2.55, 4.4],
-    defaultTarget: [0, 1.45, 0],
-    closeupCam: [1.25, 2.55, 1.9],
-    closeupTarget: [0.35, 2.1, 0.2],
+    defaultCam: [2.6, 2.2, 4.1],
+    defaultTarget: [0, 1.5, 0],
+    closeupCam: [1.1, 2.45, 1.85],
+    closeupTarget: [0.15, 2.15, 0.1],
   },
   {
     id: "dongpo",
     title: "肉形石（东坡肉）",
-    subtitle: "台北故宫镇馆之宝 · 天然层纹碧石",
+    subtitle: "台北故宫镇馆之宝 · 实景照片 3D 重建",
     dynasty: "清代",
-    material: "天然玛瑙类碧石 + 鎏金托座",
+    material: "天然玛瑙类碧石 + 鎏金海浪莲花托座",
     dimensions: "高 5.73 cm · 宽 6.6 cm · 厚 5.3 cm",
-    highlight: "天然沉积玛瑙经工匠染色微雕，顶部酱红卤皮细密毛孔清晰可见，侧面五层肥瘦相间宛如鲜嫩东坡肉。",
+    highlight:
+      "基于台北故宫官方 OpenData 馆藏实拍图，经云端 L4 GPU Hunyuan3D-2 生成 4.2 万面实景贴图 3D 网格，真实呈现酱红卤皮毛孔、肥瘦天然石理与鎏金海浪座。",
     closeupLabel: "猪皮毛孔与五花微距",
-    defaultCam: [3.1, 2.45, 3.8],
-    defaultTarget: [0, 1.32, 0],
-    closeupCam: [1.45, 2.45, 1.75],
-    closeupTarget: [0.1, 1.85, 0.1],
+    defaultCam: [2.4, 2.0, 3.6],
+    defaultTarget: [0, 1.18, 0],
+    closeupCam: [1.2, 2.25, 1.65],
+    closeupTarget: [0.05, 1.55, 0.05],
   },
   {
     id: "ding",
@@ -558,11 +561,85 @@ function buildBlueWhiteMeiping(
   return root;
 }
 
+// Module-level GLB buffer cache so switching between treasures & showcase is instant
+const glbBufferCache = new Map<string, ArrayBuffer>();
+
+async function fetchTreasureGlbBuffer(url: string): Promise<ArrayBuffer> {
+  const cached = glbBufferCache.get(url);
+  if (cached) return cached;
+  const resp = await fetch(url);
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  const ct = (resp.headers.get("content-type") || "").toLowerCase();
+  if (ct.includes("text/html")) throw new Error("HTML fallback instead of GLB");
+  const buf = await resp.arrayBuffer();
+  // Verify glTF binary magic header "glTF" (0x46546C67)
+  if (buf.byteLength < 12 || new DataView(buf).getUint32(0, true) !== 0x46546c67) {
+    throw new Error("Invalid GLB binary header");
+  }
+  glbBufferCache.set(url, buf);
+  return buf;
+}
+
+function parseEnhancedTreasureGlb(
+  buf: ArrayBuffer,
+  targetHeight: number,
+  aniso: number,
+  preset: "jade" | "agate"
+): Promise<THREE.Group> {
+  return new Promise((resolve, reject) => {
+    const loader = new GLTFLoader();
+    loader.parse(
+      buf,
+      "",
+      (gltf) => {
+        const wrapper = new THREE.Group();
+        const root = gltf.scene;
+        const box = new THREE.Box3().setFromObject(root);
+        const size = new THREE.Vector3();
+        const center = new THREE.Vector3();
+        box.getSize(size);
+        box.getCenter(center);
+
+        const sc = targetHeight / Math.max(size.y, 0.01);
+        root.scale.setScalar(sc);
+        root.position.set(-center.x * sc, -box.min.y * sc, -center.z * sc);
+
+        root.traverse((child) => {
+          if ((child as THREE.Mesh).isMesh) {
+            const mesh = child as THREE.Mesh;
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            const origMat = mesh.material as THREE.MeshStandardMaterial;
+            if (origMat && origMat.map) {
+              origMat.map.anisotropy = aniso;
+              origMat.map.colorSpace = THREE.SRGBColorSpace;
+              origMat.map.needsUpdate = true;
+              mesh.material = new THREE.MeshPhysicalMaterial({
+                map: origMat.map,
+                roughness: preset === "jade" ? 0.34 : 0.42,
+                metalness: preset === "jade" ? 0.02 : 0.07,
+                clearcoat: preset === "jade" ? 0.38 : 0.3,
+                clearcoatRoughness: preset === "jade" ? 0.24 : 0.28,
+                ior: preset === "jade" ? 1.66 : 1.54,
+                envMapIntensity: 0.46,
+              });
+            }
+          }
+        });
+        wrapper.add(root);
+        resolve(wrapper);
+      },
+      (err) => reject(err)
+    );
+  });
+}
+
 export const TreasureGalleryView: React.FC<TreasureGalleryViewProps> = ({ onPerf }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [selected, setSelected] = useState<TreasureId>("cabbage");
   const [lightMood, setLightMood] = useState<TreasureLightMood>("backlight");
   const [autoRotate, setAutoRotate] = useState(true);
+  const [loadingMsg, setLoadingMsg] = useState("");
 
   const autoRotateRef = useRef(autoRotate);
   autoRotateRef.current = autoRotate;
@@ -574,14 +651,15 @@ export const TreasureGalleryView: React.FC<TreasureGalleryViewProps> = ({ onPerf
   useEffect(() => {
     const el = mountRef.current;
     if (!el) return;
+    let disposed = false;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.5));
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "default" });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
     renderer.setSize(el.clientWidth, el.clientHeight);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = 1.12;
     el.appendChild(renderer.domElement);
 
     const aniso = Math.min(16, renderer.capabilities.getMaxAnisotropy());
@@ -644,7 +722,7 @@ export const TreasureGalleryView: React.FC<TreasureGalleryViewProps> = ({ onPerf
     );
     keySpot.position.set(4.5, 9.5, 5.2);
     keySpot.castShadow = true;
-    keySpot.shadow.mapSize.set(2048, 2048);
+    keySpot.shadow.mapSize.set(1024, 1024);
     keySpot.shadow.bias = -0.0004;
     scene.add(keySpot);
 
@@ -838,31 +916,63 @@ export const TreasureGalleryView: React.FC<TreasureGalleryViewProps> = ({ onPerf
     floor.receiveShadow = true;
     scene.add(floor);
 
-    // Add Active Treasure(s)
-    if (selected === "cabbage") {
-      scene.add(buildJadeiteCabbage(jadeLeafMat, jadeRootMat, insectMat, rosewoodMat, goldMat));
-    } else if (selected === "dongpo") {
-      scene.add(buildDongpoPorkStone(dongpoRindMat, dongpoStrataMat, dongpoBottomMat, rosewoodMat, goldMat));
-    } else if (selected === "ding") {
-      scene.add(buildMaoGongDing(bronzeExtMat, bronzeInMat, rosewoodMat));
-    } else if (selected === "meiping") {
-      scene.add(buildBlueWhiteMeiping(porcelainMat, innerGlazeMat, rosewoodMat));
-    } else {
-      const cab = buildJadeiteCabbage(jadeLeafMat, jadeRootMat, insectMat, rosewoodMat, goldMat);
-      cab.position.set(-4.35, 0, 0);
-      scene.add(cab);
+    // Add Active Treasure(s) — Photorealistic Museum-Photo Hunyuan3D-2 GLBs for Jadeite Cabbage & Meat-Shaped Stone!
+    const treasureContainer = new THREE.Group();
+    scene.add(treasureContainer);
 
-      const pork = buildDongpoPorkStone(dongpoRindMat, dongpoStrataMat, dongpoBottomMat, rosewoodMat, goldMat);
-      pork.position.set(-1.45, 0, 0);
-      scene.add(pork);
+    const mountPhotoGlbOrFallback = (
+      url: string,
+      targetHeight: number,
+      preset: "jade" | "agate",
+      posX: number,
+      buildFallback: () => THREE.Group
+    ) => {
+      setLoadingMsg("正在加载台北故宫实景重建 3D 文物 (4.2万面)…");
+      fetchTreasureGlbBuffer(url)
+        .then((buf) => parseEnhancedTreasureGlb(buf, targetHeight, aniso, preset))
+        .then((glbGroup) => {
+          if (disposed) return;
+          glbGroup.position.set(posX, 0, 0);
+          treasureContainer.add(glbGroup);
+          setLoadingMsg("");
+        })
+        .catch(() => {
+          if (disposed) return;
+          const fb = buildFallback();
+          fb.position.set(posX, 0, 0);
+          treasureContainer.add(fb);
+          setLoadingMsg("");
+        });
+    };
+
+    setLoadingMsg("");
+    if (selected === "cabbage") {
+      mountPhotoGlbOrFallback("/precomputed/treasures/jadeite_cabbage.glb", 3.05, "jade", 0, () =>
+        buildJadeiteCabbage(jadeLeafMat, jadeRootMat, insectMat, rosewoodMat, goldMat)
+      );
+    } else if (selected === "dongpo") {
+      mountPhotoGlbOrFallback("/precomputed/treasures/meat_shaped_stone.glb", 2.38, "agate", 0, () =>
+        buildDongpoPorkStone(dongpoRindMat, dongpoStrataMat, dongpoBottomMat, rosewoodMat, goldMat)
+      );
+    } else if (selected === "ding") {
+      treasureContainer.add(buildMaoGongDing(bronzeExtMat, bronzeInMat, rosewoodMat));
+    } else if (selected === "meiping") {
+      treasureContainer.add(buildBlueWhiteMeiping(porcelainMat, innerGlazeMat, rosewoodMat));
+    } else {
+      mountPhotoGlbOrFallback("/precomputed/treasures/jadeite_cabbage.glb", 3.0, "jade", -4.35, () =>
+        buildJadeiteCabbage(jadeLeafMat, jadeRootMat, insectMat, rosewoodMat, goldMat)
+      );
+      mountPhotoGlbOrFallback("/precomputed/treasures/meat_shaped_stone.glb", 2.25, "agate", -1.45, () =>
+        buildDongpoPorkStone(dongpoRindMat, dongpoStrataMat, dongpoBottomMat, rosewoodMat, goldMat)
+      );
 
       const ding = buildMaoGongDing(bronzeExtMat, bronzeInMat, rosewoodMat);
       ding.position.set(1.55, 0, 0);
-      scene.add(ding);
+      treasureContainer.add(ding);
 
       const vase = buildBlueWhiteMeiping(porcelainMat, innerGlazeMat, rosewoodMat);
       vase.position.set(4.55, 0, 0);
-      scene.add(vase);
+      treasureContainer.add(vase);
     }
 
     const onResize = () => {
@@ -873,11 +983,20 @@ export const TreasureGalleryView: React.FC<TreasureGalleryViewProps> = ({ onPerf
     };
     window.addEventListener("resize", onResize);
 
+    // 24 FPS cinema frame cap to keep CPU/GPU cool and power-efficient
+    const FRAME_INTERVAL_MS = 1000 / 24;
     let rafId = 0;
+    let lastFrame = performance.now();
     let fpsFrames = 0;
-    let fpsClock = performance.now();
+    let fpsClock = lastFrame;
 
     const animate = (now: number) => {
+      rafId = requestAnimationFrame(animate);
+      if (document.hidden) return;
+      const elapsed = now - lastFrame;
+      if (elapsed < FRAME_INTERVAL_MS - 1) return;
+      lastFrame = now - (elapsed % FRAME_INTERVAL_MS);
+
       controls.autoRotate = autoRotateRef.current;
       controls.update();
       renderer.render(scene, camera);
@@ -891,14 +1010,14 @@ export const TreasureGalleryView: React.FC<TreasureGalleryViewProps> = ({ onPerf
           fps,
           primitives: `${(renderer.info.render.triangles / 1000).toFixed(1)}K tris`,
           drawCalls: renderer.info.render.calls,
-          vramNote: `国宝精雕 PBR · ${aniso}×AF`,
+          vramNote: "24 FPS 省电模式 · 实景 3D 重建",
         });
       }
-      rafId = requestAnimationFrame(animate);
     };
     rafId = requestAnimationFrame(animate);
 
     return () => {
+      disposed = true;
       cancelAnimationFrame(rafId);
       window.removeEventListener("resize", onResize);
       envRT.dispose();
@@ -920,6 +1039,15 @@ export const TreasureGalleryView: React.FC<TreasureGalleryViewProps> = ({ onPerf
   return (
     <div className="viewport-full">
       <div ref={mountRef} className="viewport-full" />
+
+      {loadingMsg && (
+        <div className="loading-veil">
+          <div style={{ textAlign: "center" }}>
+            <div className="spinner" />
+            <div style={{ fontSize: 13, color: "#fef08a", fontWeight: 600 }}>{loadingMsg}</div>
+          </div>
+        </div>
+      )}
 
       {/* Left Gallery Selector Panel */}
       <aside className="side-panel side-left glass-hud">
@@ -1042,9 +1170,9 @@ export const TreasureGalleryView: React.FC<TreasureGalleryViewProps> = ({ onPerf
           </div>
 
           <div className="info-box" style={{ fontSize: 10.5, color: "#94a3b8" }}>
-            • <strong>翠玉白菜：</strong>21 片立体波浪卷边叶片 + 翡翠折射率（IOR 1.66）半透明背光 + 叶梢螽斯蝗虫微雕
-            <br />• <strong>东坡肉石：</strong>顶部酱红卤皮 3D 凹凸毛孔 + 侧面五层波浪肥瘦玛瑙纹 + 鎏金四足托座
-            <br />• <strong>毛公鼎：</strong>外腹重环纹铜绿包浆，拉高视角或点左侧「俯瞰内壁西周金文」可见 500 字铭文
+            • <strong>翠玉白菜：</strong>台北故宫官方馆藏图 × Hunyuan3D-2 生成 4.2 万面实景贴图网格 + 翡翠 IOR 1.66 物理光泽
+            <br />• <strong>东坡肉石：</strong>台北故宫官方馆藏图 × Hunyuan3D-2 生成 4.2 万面实景网格，真实还原卤皮毛孔、五花石纹与鎏金海浪座
+            <br />• <strong>省电限帧：</strong>全站 3D 视图已切换为 <strong>24 FPS</strong> 电影级帧率上限（切后台自动休眠），大幅降低 GPU 功耗
           </div>
         </div>
       </aside>

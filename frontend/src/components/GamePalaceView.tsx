@@ -1545,14 +1545,19 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
     };
     window.addEventListener("resize", onResize);
 
+    const FRAME_INTERVAL_MS = 1000 / 24; // 24 FPS cinema cap to save CPU/GPU resources
     let rafId = 0;
-    let prev = performance.now();
+    let lastFrame = performance.now();
     let fpsFrames = 0;
-    let fpsClock = prev;
+    let fpsClock = lastFrame;
 
     const animate = (now: number) => {
-      const dt = Math.min(0.06, (now - prev) / 1000);
-      prev = now;
+      rafId = requestAnimationFrame(animate);
+      if (document.hidden) return;
+      const elapsed = now - lastFrame;
+      if (elapsed < FRAME_INTERVAL_MS - 1) return;
+      const dt = Math.min(0.08, elapsed / 1000);
+      lastFrame = now - (elapsed % FRAME_INTERVAL_MS);
       const tSec = now * 0.001;
 
       // Gentle breeze swaying all palace lantern silk tassels + subtle warm candlelight flicker!
@@ -1667,8 +1672,6 @@ export const GamePalaceView: React.FC<GamePalaceViewProps> = ({ onPerf }) => {
           `X:${camera.position.x.toFixed(1)}  Y:${camera.position.y.toFixed(1)}  Z:${camera.position.z.toFixed(1)}`
         );
       }
-
-      rafId = requestAnimationFrame(animate);
     };
     rafId = requestAnimationFrame(animate);
 

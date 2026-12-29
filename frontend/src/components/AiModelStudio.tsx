@@ -137,9 +137,14 @@ export const AiModelStudio: React.FC<AiModelStudioProps> = ({ models, onModelCre
     let frames = 0;
     let clock = prev;
 
+    const FRAME_INTERVAL_MS = 1000 / 24;
     const animate = (now: number) => {
-      const dt = Math.min(0.06, (now - prev) / 1000);
-      prev = now;
+      rafId = requestAnimationFrame(animate);
+      if (document.hidden) return;
+      const elapsed = now - prev;
+      if (elapsed < FRAME_INTERVAL_MS - 1) return;
+      const dt = Math.min(0.08, elapsed / 1000);
+      prev = now - (elapsed % FRAME_INTERVAL_MS);
 
       if (autoSpinRef.current && !fpWalkRef.current) {
         modelGroup.rotation.y += dt * 0.28;
@@ -182,10 +187,9 @@ export const AiModelStudio: React.FC<AiModelStudioProps> = ({ models, onModelCre
           fps,
           primitives: `${(renderer.info.render.triangles / 1000).toFixed(1)}K tris`,
           drawCalls: renderer.info.render.calls,
-          vramNote: "Modal L4 生成一次 → 前端 0 算力",
+          vramNote: "24 FPS 省电模式 · Modal L4 一次生成",
         });
       }
-      rafId = requestAnimationFrame(animate);
     };
     rafId = requestAnimationFrame(animate);
 
