@@ -1,7 +1,10 @@
-export type LabTab = "game" | "ai3d" | "gsplat" | "compare";
+export type LabTab = "game" | "treasures" | "ai3d" | "gsplat" | "compare";
 
 export type GameMonument = "taihe" | "qinian";
 export type WeatherMood = "dawn" | "noon" | "snow" | "lantern";
+
+export type TreasureId = "cabbage" | "dongpo" | "ding" | "meiping" | "showcase";
+export type TreasureLightMood = "backlight" | "spotlight" | "warm";
 
 export interface AiModelEntry {
   key: string;

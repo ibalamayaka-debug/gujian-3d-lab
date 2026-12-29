@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { BarChart3, Footprints, Landmark, Layers, Sparkles } from "lucide-react";
+import { BarChart3, Footprints, Gem, Landmark, Layers, Sparkles } from "lucide-react";
 import { AiModelStudio } from "./components/AiModelStudio";
 import { CompareBenchmark } from "./components/CompareBenchmark";
 import { GamePalaceView } from "./components/GamePalaceView";
 import { GsplatViewer } from "./components/GsplatViewer";
+import { TreasureGalleryView } from "./components/TreasureGalleryView";
 import type { AiModelEntry, CatalogResponse, GsSceneEntry, LabTab, LivePerfStats } from "./types";
 
 export default function App() {
@@ -83,28 +84,35 @@ export default function App() {
             onClick={() => setTab("game")}
           >
             <Footprints size={14} />
-            <span>① 3D游戏漫游 (Three.js)</span>
+            <span>① 3D古建漫游</span>
+          </button>
+          <button
+            className={`route-tab ${tab === "treasures" ? "active-treasures" : ""}`}
+            onClick={() => setTab("treasures")}
+          >
+            <Gem size={14} />
+            <span>国宝珍玩 3D 馆</span>
           </button>
           <button
             className={`route-tab ${tab === "ai3d" ? "active-ai3d" : ""}`}
             onClick={() => setTab("ai3d")}
           >
             <Sparkles size={14} />
-            <span>② AI生3D (Hunyuan3D-2)</span>
+            <span>② AI生3D</span>
           </button>
           <button
             className={`route-tab ${tab === "gsplat" ? "active-gsplat" : ""}`}
             onClick={() => setTab("gsplat")}
           >
             <Layers size={14} />
-            <span>③ 3DGS高斯溅射 (gsplat)</span>
+            <span>③ 3DGS溅射</span>
           </button>
           <button
             className={`route-tab ${tab === "compare" ? "active-compare" : ""}`}
             onClick={() => setTab("compare")}
           >
             <BarChart3 size={14} />
-            <span>三方案对比</span>
+            <span>对比</span>
           </button>
         </nav>
 
@@ -117,6 +125,7 @@ export default function App() {
 
       {/* Active Route Viewport */}
       {tab === "game" && <GamePalaceView onPerf={handlePerf} />}
+      {tab === "treasures" && <TreasureGalleryView onPerf={handlePerf} />}
       {tab === "ai3d" && (
         <AiModelStudio models={aiModels} onModelCreated={handleAiCreated} onPerf={handlePerf} />
       )}

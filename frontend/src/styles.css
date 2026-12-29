@@ -132,6 +132,12 @@ body,
   color: #fef08a;
 }
 
+.route-tab.active-treasures {
+  background: linear-gradient(135deg, rgba(5, 150, 105, 0.55), rgba(217, 119, 6, 0.42));
+  border-color: rgba(110, 231, 183, 0.78);
+  color: #a7f3d0;
+}
+
 .route-tab.active-ai3d {
   background: linear-gradient(135deg, rgba(124, 58, 237, 0.48), rgba(236, 72, 153, 0.42));
   border-color: rgba(216, 180, 254, 0.65);
