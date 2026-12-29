@@ -50,6 +50,14 @@ export interface GsSceneEntry {
     gaussians: number;
   }>;
   preview_b64?: string;
+  has_mesh?: boolean;
+  mesh_meta?: {
+    method: string;
+    vertices: number;
+    faces: number;
+    mesh_kb: number;
+    extract_sec: number;
+  };
 }
 
 export interface CatalogResponse {

@@ -9,7 +9,7 @@ export interface Env {
 }
 
 const VALID_KINDS = new Set(["ai", "gs"]);
-const VALID_FILES = new Set(["meta.json", "model.glb", "scene.splat"]);
+const VALID_FILES = new Set(["meta.json", "model.glb", "scene.splat", "mesh.glb"]);
 
 function corsHeaders(env: Env): Record<string, string> {
   return {
@@ -320,6 +320,96 @@ export default {
             meta: `/api/assets/gs/${key}/meta.json`,
             splat: `/api/assets/gs/${key}/scene.splat`,
           },
+        },
+        200,
+        env
+      );
+    }
+
+    if (path === "/api/extract-3dgs-mesh" && request.method === "POST") {
+      if (!env.COMPUTE_BASE_URL) {
+        return jsonResp({ error: "Modal GPU endpoint not configured" }, 503, env);
+      }
+      let body: { key?: string; poisson_depth?: number; target_faces?: number };
+      try {
+        body = (await request.json()) as typeof body;
+      } catch {
+        return jsonResp({ error: "Invalid JSON body" }, 400, env);
+      }
+      const key = String(body.key || "").trim();
+      if (!/^[a-z0-9_-]{3,40}$/.test(key)) {
+        return jsonResp({ error: "Invalid 3DGS scene key" }, 400, env);
+      }
+
+      // Check cached extracted mesh first (KV -> Static Edge Assets)
+      let existingMesh: ArrayBuffer | null = null;
+      try {
+        existingMesh = await env.GUJIAN_3D_KV.get(`gs:${key}:mesh.glb`, "arrayBuffer");
+      } catch {}
+      if (!existingMesh) {
+        existingMesh = await fetchStaticAsset(env, `/precomputed/gs/${key}/mesh.glb`, request.url, false);
+      }
+      if (existingMesh) {
+        return jsonResp(
+          {
+            status: "ok",
+            cached: true,
+            key,
+            mesh_url: `/api/assets/gs/${key}/mesh.glb`,
+            mesh_kb: Number((existingMesh.byteLength / 1024).toFixed(1)),
+          },
+          200,
+          env
+        );
+      }
+
+      // Fetch the `.splat` bytes (KV -> Static Edge) and send to Modal Screened Poisson extractor
+      let splatBuf: ArrayBuffer | null = null;
+      try {
+        splatBuf = await env.GUJIAN_3D_KV.get(`gs:${key}:scene.splat`, "arrayBuffer");
+      } catch {}
+      if (!splatBuf) {
+        splatBuf = await fetchStaticAsset(env, `/precomputed/gs/${key}/scene.splat`, request.url, false);
+      }
+      if (!splatBuf) {
+        return jsonResp({ error: "Source .splat not found" }, 404, env);
+      }
+
+      const bytes = new Uint8Array(splatBuf);
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) {
+        bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      }
+      const splat_b64 = btoa(bin);
+
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (env.COMPUTE_AUTH_TOKEN) headers["Authorization"] = `Bearer ${env.COMPUTE_AUTH_TOKEN}`;
+      const modalRes = await fetch(`${env.COMPUTE_BASE_URL.replace(/\/$/, "")}/extract-3dgs-mesh`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          splat_b64,
+          poisson_depth: Math.min(Math.max(Number(body.poisson_depth ?? 9), 7), 10),
+          target_faces: Math.min(Math.max(Number(body.target_faces ?? 55000), 15000), 90000),
+        }),
+      });
+      if (!modalRes.ok) {
+        const err = await modalRes.text();
+        return jsonResp({ error: `Mesh extraction failed (${modalRes.status}): ${err.slice(0, 500)}` }, 502, env);
+      }
+      const payload = (await modalRes.json()) as { meta: Record<string, unknown>; glb_b64: string };
+      try {
+        await env.GUJIAN_3D_KV.put(`gs:${key}:mesh.glb`, base64ToUint8Array(payload.glb_b64));
+      } catch {}
+
+      return jsonResp(
+        {
+          status: "ok",
+          cached: false,
+          key,
+          meta: payload.meta,
+          glb_b64: payload.glb_b64,
+          mesh_url: `/api/assets/gs/${key}/mesh.glb`,
         },
         200,
         env

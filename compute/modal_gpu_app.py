@@ -98,6 +98,7 @@ def fastapi_app():
     from gujian_engines import (
         AI_PRESETS,
         GS_PRESETS,
+        extract_hard_mesh_from_splat,
         run_cuda_gsplat_reconstruction,
         run_hunyuan3d_generation,
     )
@@ -154,6 +155,28 @@ def fastapi_app():
                 quality=payload.get("quality"),
             )
             return res
+        except Exception as exc:
+            import traceback
+
+            raise HTTPException(status_code=500, detail=f"{exc}\n{traceback.format_exc()[-1000:]}")
+
+    @web_app.post("/extract-3dgs-mesh")
+    def extract_3dgs_mesh(payload: dict = Body(...), authorization: str | None = Header(default=None)):
+        expected = os.environ.get("COMPUTE_AUTH_TOKEN", "")
+        if expected and (not authorization or authorization != f"Bearer {expected}"):
+            raise HTTPException(status_code=401, detail="Unauthorized")
+        try:
+            import base64
+
+            splat_b64 = payload.get("splat_b64")
+            if not splat_b64:
+                raise ValueError("splat_b64 is required")
+            splat_bytes = base64.b64decode(splat_b64)
+            return extract_hard_mesh_from_splat(
+                splat_bytes=splat_bytes,
+                poisson_depth=int(payload.get("poisson_depth", 9)),
+                target_faces=int(payload.get("target_faces", 55000)),
+            )
         except Exception as exc:
             import traceback
 

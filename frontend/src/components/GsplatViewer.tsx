@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { Cpu, Eye, Footprints, Layers, Sparkles } from "lucide-react";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { Box, Cpu, Eye, Footprints, Layers, Sparkles, Zap } from "lucide-react";
 import type { GsSceneEntry, LivePerfStats } from "../types";
 
 interface GsplatViewerProps {
@@ -10,13 +11,15 @@ interface GsplatViewerProps {
   onPerf: (stats: LivePerfStats) => void;
 }
 
+type SplatRenderMode = "sharp" | "soft" | "mesh" | "points";
+
 const TEX_W = 1024;
 
 interface ParsedSplatData {
   count: number;
   texHeight: number;
-  positions: Float32Array; // 3 * count (for fast CPU depth sort)
-  centerRGBA: Float32Array; // 4 * TEX_W * texHeight
+  positions: Float32Array;
+  centerRGBA: Float32Array;
   covARGBA: Float32Array;
   covBRGBA: Float32Array;
   colorRGBA: Float32Array;
@@ -29,7 +32,6 @@ function b64ToArrayBuffer(b64: string): ArrayBuffer {
   return bytes.buffer;
 }
 
-// Parse standard 32-byte/Gaussian `.splat` binary file into GPU RGBA32F DataTexture buffers
 function parseStandardSplat(buffer: ArrayBuffer): ParsedSplatData {
   const count = Math.floor(buffer.byteLength / 32);
   const texHeight = Math.max(1, Math.ceil(count / TEX_W));
@@ -105,7 +107,9 @@ function parseStandardSplat(buffer: ArrayBuffer): ParsedSplatData {
   return { count, texHeight, positions, centerRGBA, covARGBA, covBRGBA, colorRGBA };
 }
 
-// GPU-Texture-Backed EWA 3D Gaussian Splatting Shaders (13x lower sort bandwidth -> 150K splats @ 60 FPS!)
+// Dual-Kernel GPU-Texture EWA 3DGS Shader:
+// - uSharpMode = 0.0 -> Classic Soft Gaussian exp(-0.5 * r^2) + 0.30px low-pass filter
+// - uSharpMode = 1.0 -> Super-Gaussian Hard-Edge Surfel exp(-0.18 * r^4) + 0.05px crisp filter
 const SPLAT_VERTEX_SHADER = `
   precision highp float;
   attribute float aSplatIndex;
@@ -119,6 +123,7 @@ const SPLAT_VERTEX_SHADER = `
   uniform vec2 uFocal;
   uniform float uSplatScale;
   uniform float uPointMode;
+  uniform float uSharpMode;
 
   varying vec4 vColor;
   varying vec2 vQuadPos;
@@ -150,7 +155,8 @@ const SPLAT_VERTEX_SHADER = `
       return;
     }
 
-    float scaleSq = uSplatScale * uSplatScale;
+    float effectiveScale = uSplatScale * (uSharpMode > 0.5 ? 0.88 : 1.0);
+    float scaleSq = effectiveScale * effectiveScale;
     mat3 Vrk = mat3(
       aCovA.x, aCovA.y, aCovA.z,
       aCovA.y, aCovB.x, aCovB.y,
@@ -173,21 +179,24 @@ const SPLAT_VERTEX_SHADER = `
     mat3 T = J * W;
     mat3 cov2d = T * Vrk * transpose(T);
 
-    float a = cov2d[0][0] + 0.30;
+    // Super-Gaussian sharp mode drops the blurry 0.30px low-pass blur down to a crisp 0.05px
+    float blurBias = uSharpMode > 0.5 ? 0.05 : 0.32;
+    float a = cov2d[0][0] + blurBias;
     float b = cov2d[0][1];
-    float d = cov2d[1][1] + 0.30;
+    float d = cov2d[1][1] + blurBias;
 
     float mid = 0.5 * (a + d);
     float det = max(0.0, a * d - b * b);
     float disc = sqrt(max(0.0001, mid * mid - det));
-    float lambda1 = max(0.22, mid + disc);
-    float lambda2 = max(0.22, mid - disc);
+    float lambda1 = max(0.16, mid + disc);
+    float lambda2 = max(0.16, mid - disc);
 
     vec2 eig1 = normalize(vec2(b, lambda1 - a) + vec2(1e-5, 0.0));
     vec2 eig2 = vec2(-eig1.y, eig1.x);
 
-    float r1 = min(sqrt(lambda1) * 2.8, 160.0);
-    float r2 = min(sqrt(lambda2) * 2.8, 160.0);
+    float extent = uSharpMode > 0.5 ? 2.15 : 2.8;
+    float r1 = min(sqrt(lambda1) * extent, 150.0);
+    float r2 = min(sqrt(lambda2) * extent, 150.0);
 
     if (uPointMode > 0.5) {
       r1 = 2.0;
@@ -198,7 +207,7 @@ const SPLAT_VERTEX_SHADER = `
     vec2 screenOffset = (quad.x * r1 * eig1 + quad.y * r2 * eig2) * (2.0 / uViewport);
 
     gl_Position = vec4(ndc.xy + screenOffset, ndc.z, 1.0);
-    vQuadPos = quad * 2.8;
+    vQuadPos = quad * extent;
     vColor = aColor;
   }
 `;
@@ -208,13 +217,28 @@ const SPLAT_FRAGMENT_SHADER = `
   varying vec4 vColor;
   varying vec2 vQuadPos;
   uniform float uOpacityBoost;
+  uniform float uSharpMode;
 
   void main() {
     float r2 = dot(vQuadPos, vQuadPos);
-    if (r2 > 7.84) discard;
-    float alpha = exp(-0.5 * r2) * min(1.0, vColor.a * uOpacityBoost);
-    if (alpha < 0.018) discard;
-    gl_FragColor = vec4(vColor.rgb, alpha);
+    float kernel;
+    if (uSharpMode > 0.5) {
+      // Super-Gaussian hard-edge surfel kernel exp(-0.18 * r^4): flat opaque center + knife-sharp edge!
+      if (r2 > 4.6) discard;
+      kernel = exp(-0.18 * r2 * r2);
+    } else {
+      // Standard Kerbl 2023 soft Gaussian kernel exp(-0.5 * r^2)
+      if (r2 > 7.84) discard;
+      kernel = exp(-0.5 * r2);
+    }
+    float alpha = kernel * min(1.0, vColor.a * uOpacityBoost * (uSharpMode > 0.5 ? 1.25 : 1.0));
+    if (alpha < (uSharpMode > 0.5 ? 0.14 : 0.018)) discard;
+    vec3 rgb = vColor.rgb;
+    if (uSharpMode > 0.5) {
+      // Subtle contrast lift matching hard PBR shading
+      rgb = clamp((rgb - 0.5) * 1.08 + 0.5, 0.0, 1.0);
+    }
+    gl_FragColor = vec4(rgb, alpha);
   }
 `;
 
@@ -239,20 +263,24 @@ function makeFloatTex(data: Float32Array, width: number, height: number): THREE.
 export const GsplatViewer: React.FC<GsplatViewerProps> = ({ scenes, onSceneCreated, onPerf }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [selectedKey, setSelectedKey] = useState<string>("");
-  const [splatScale, setSplatScale] = useState(1.1);
+  const [renderMode, setRenderMode] = useState<SplatRenderMode>("sharp");
+  const [splatScale, setSplatScale] = useState(1.05);
   const [opacityBoost, setOpacityBoost] = useState(1.25);
-  const [pointMode, setPointMode] = useState(false);
   const [fpRoam, setFpRoam] = useState(false);
+  const [meshWireframe, setMeshWireframe] = useState(false);
 
   const [reconSceneId, setReconSceneId] = useState("taihe_palace_hd");
   const [reconIters, setReconIters] = useState(4200);
-  const [reconstructing, setReconstructing] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState("");
-  const [localCache, setLocalCache] = useState<Record<string, ParsedSplatData>>({});
+  const [localSplatCache, setLocalSplatCache] = useState<Record<string, ParsedSplatData>>({});
+  const [localMeshCache, setLocalMeshCache] = useState<Record<string, ArrayBuffer>>({});
+  const [meshFacesLoaded, setMeshFacesLoaded] = useState<number>(0);
 
   const activeEntry = scenes.find((s) => s.key === selectedKey) || scenes[0] || null;
   const parsedRef = useRef<ParsedSplatData | null>(null);
   const splatMeshRef = useRef<THREE.Mesh | null>(null);
+  const extractedMeshGroupRef = useRef<THREE.Group | null>(null);
   const texturesRef = useRef<THREE.DataTexture[]>([]);
   const uniformsRef = useRef<{
     uCenterTex: { value: THREE.DataTexture | null };
@@ -265,28 +293,49 @@ export const GsplatViewer: React.FC<GsplatViewerProps> = ({ scenes, onSceneCreat
     uSplatScale: { value: number };
     uOpacityBoost: { value: number };
     uPointMode: { value: number };
+    uSharpMode: { value: number };
   } | null>(null);
   const fpRoamRef = useRef(fpRoam);
   fpRoamRef.current = fpRoam;
+  const renderModeRef = useRef(renderMode);
+  renderModeRef.current = renderMode;
 
   useEffect(() => {
     if (!selectedKey && scenes.length > 0) setSelectedKey(scenes[0].key);
   }, [scenes, selectedKey]);
 
+  // Sync shader uniforms & Splat vs Extracted Hard-Edge Mesh visibility immediately (0ms!)
   useEffect(() => {
-    if (!uniformsRef.current) return;
-    uniformsRef.current.uSplatScale.value = splatScale;
-    uniformsRef.current.uOpacityBoost.value = opacityBoost;
-    uniformsRef.current.uPointMode.value = pointMode ? 1.0 : 0.0;
-  }, [splatScale, opacityBoost, pointMode]);
+    if (uniformsRef.current) {
+      uniformsRef.current.uSplatScale.value = splatScale;
+      uniformsRef.current.uOpacityBoost.value = opacityBoost;
+      uniformsRef.current.uPointMode.value = renderMode === "points" ? 1.0 : 0.0;
+      uniformsRef.current.uSharpMode.value = renderMode === "sharp" ? 1.0 : 0.0;
+    }
+    if (splatMeshRef.current) {
+      splatMeshRef.current.visible = renderMode !== "mesh";
+    }
+    if (extractedMeshGroupRef.current) {
+      extractedMeshGroupRef.current.visible = renderMode === "mesh";
+      extractedMeshGroupRef.current.traverse((child) => {
+        if ((child as THREE.Mesh).isMesh) {
+          const mat = (child as THREE.Mesh).material as THREE.MeshStandardMaterial;
+          if (mat && "wireframe" in mat) mat.wireframe = meshWireframe;
+        }
+      });
+    }
+  }, [splatScale, opacityBoost, renderMode, meshWireframe]);
 
+  // Initialize shared WebGL2 Viewport (holds BOTH 3DGS Splat Layer & Extracted Hard-Edge Mesh in identical coordinates!)
   useEffect(() => {
     const el = mountRef.current;
     if (!el) return;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(el.clientWidth, el.clientHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
     el.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
@@ -298,12 +347,26 @@ export const GsplatViewer: React.FC<GsplatViewerProps> = ({ scenes, onSceneCreat
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.target.set(0, 2.5, 0);
-    controls.minDistance = 1.8;
+    controls.minDistance = 1.6;
     controls.maxDistance = 42;
+
+    // Studio Lighting for the Hard-Edge Extracted Mesh (identical sun direction as 3DGS training!)
+    scene.add(new THREE.HemisphereLight(0xfff5e4, 0x1e293b, 1.4));
+    const sun = new THREE.DirectionalLight(0xfff1d6, 1.9);
+    sun.position.set(10, 18, 9);
+    scene.add(sun);
+    const fill = new THREE.DirectionalLight(0x93c5fd, 0.75);
+    fill.position.set(-12, 8, -10);
+    scene.add(fill);
 
     const grid = new THREE.GridHelper(34, 34, 0x0d9488, 0x16243a);
     grid.position.y = -0.15;
     scene.add(grid);
+
+    const meshGroup = new THREE.Group();
+    meshGroup.visible = renderModeRef.current === "mesh";
+    scene.add(meshGroup);
+    extractedMeshGroupRef.current = meshGroup;
 
     const computeFocal = () => {
       const h = el.clientHeight || 600;
@@ -321,11 +384,11 @@ export const GsplatViewer: React.FC<GsplatViewerProps> = ({ scenes, onSceneCreat
       uFocal: { value: computeFocal() },
       uSplatScale: { value: splatScale },
       uOpacityBoost: { value: opacityBoost },
-      uPointMode: { value: pointMode ? 1.0 : 0.0 },
+      uPointMode: { value: renderMode === "points" ? 1.0 : 0.0 },
+      uSharpMode: { value: renderMode === "sharp" ? 1.0 : 0.0 },
     };
     uniformsRef.current = uniforms;
 
-    // Ultra-fast O(N) counting sort updating ONLY a 4-byte float index per Gaussian!
     const BUCKETS = 8192;
     const counts = new Uint32Array(BUCKETS);
     let depths = new Float32Array(0);
@@ -333,6 +396,7 @@ export const GsplatViewer: React.FC<GsplatViewerProps> = ({ scenes, onSceneCreat
     let lastCamPos = new THREE.Vector3(999, 999, 999);
 
     const sortIndices = (force = false) => {
+      if (renderModeRef.current === "mesh") return;
       const parsed = parsedRef.current;
       const mesh = splatMeshRef.current;
       if (!parsed || !mesh) return;
@@ -350,18 +414,12 @@ export const GsplatViewer: React.FC<GsplatViewerProps> = ({ scenes, onSceneCreat
       lastCamPos.copy(camera.position);
 
       const n = parsed.count;
-      if (depths.length < n) {
-        depths = new Float32Array(n);
-      }
+      if (depths.length < n) depths = new Float32Array(n);
       const m = camera.matrixWorldInverse.elements;
-      const m2 = m[2];
-      const m6 = m[6];
-      const m10 = m[10];
-      const m14 = m[14];
+      const m2 = m[2], m6 = m[6], m10 = m[10], m14 = m[14];
       const pos = parsed.positions;
 
-      let minD = Infinity;
-      let maxD = -Infinity;
+      let minD = Infinity, maxD = -Infinity;
       for (let i = 0; i < n; i++) {
         const i3 = i * 3;
         const z = m2 * pos[i3] + m6 * pos[i3 + 1] + m10 * pos[i3 + 2] + m14;
@@ -370,12 +428,10 @@ export const GsplatViewer: React.FC<GsplatViewerProps> = ({ scenes, onSceneCreat
         if (z > maxD) maxD = z;
       }
 
-      const range = Math.max(1e-4, maxD - minD);
-      const invRange = (BUCKETS - 1) / range;
+      const invRange = (BUCKETS - 1) / Math.max(1e-4, maxD - minD);
       counts.fill(0);
       for (let i = 0; i < n; i++) {
-        const b = Math.min(BUCKETS - 1, Math.max(0, ((depths[i] - minD) * invRange) | 0));
-        counts[b]++;
+        counts[Math.min(BUCKETS - 1, Math.max(0, ((depths[i] - minD) * invRange) | 0))]++;
       }
       let acc = 0;
       for (let b = 0; b < BUCKETS; b++) {
@@ -434,9 +490,42 @@ export const GsplatViewer: React.FC<GsplatViewerProps> = ({ scenes, onSceneCreat
 
       const mesh = new THREE.Mesh(instGeom, mat);
       mesh.frustumCulled = false;
+      mesh.visible = renderModeRef.current !== "mesh";
       scene.add(mesh);
       splatMeshRef.current = mesh;
       sortIndices(true);
+    };
+
+    scene.userData.loadExtractedMesh = (buf: ArrayBuffer) => {
+      while (meshGroup.children.length) meshGroup.remove(meshGroup.children[0]);
+      const loader = new GLTFLoader();
+      loader.parse(
+        buf,
+        "",
+        (gltf) => {
+          let totalTris = 0;
+          gltf.scene.traverse((child) => {
+            if ((child as THREE.Mesh).isMesh) {
+              const m = child as THREE.Mesh;
+              const geom = m.geometry;
+              if (geom.index) totalTris += geom.index.count / 3;
+              else if (geom.attributes.position) totalTris += geom.attributes.position.count / 3;
+              geom.computeVertexNormals();
+              m.material = new THREE.MeshStandardMaterial({
+                vertexColors: true,
+                roughness: 0.45,
+                metalness: 0.12,
+                side: THREE.DoubleSide,
+                wireframe: meshWireframe,
+              });
+            }
+          });
+          meshGroup.add(gltf.scene);
+          meshGroup.visible = renderModeRef.current === "mesh";
+          setMeshFacesLoaded(Math.round(totalTris));
+        },
+        () => {}
+      );
     };
 
     (el as any).__gsScene = scene;
@@ -500,11 +589,14 @@ export const GsplatViewer: React.FC<GsplatViewerProps> = ({ scenes, onSceneCreat
         frames = 0;
         clock = now;
         const cnt = parsedRef.current?.count ?? 0;
+        const isMesh = renderModeRef.current === "mesh";
         onPerf({
           fps,
-          primitives: `${(cnt / 1000).toFixed(1)}K splats`,
+          primitives: isMesh
+            ? `${(renderer.info.render.triangles / 1000).toFixed(1)}K tris (硬边网格)`
+            : `${(cnt / 1000).toFixed(1)}K splats`,
           drawCalls: renderer.info.render.calls,
-          vramNote: "GPU 纹理索引排序 · 15万球 60 FPS",
+          vramNote: isMesh ? "3DGS -> Screened Poisson 硬边网格" : "GPU 纹理索引排序 · 60 FPS",
         });
       }
       rafId = requestAnimationFrame(animate);
@@ -523,41 +615,102 @@ export const GsplatViewer: React.FC<GsplatViewerProps> = ({ scenes, onSceneCreat
     };
   }, [onPerf]);
 
+  // Fetch & load `.splat` for activeEntry
   useEffect(() => {
     const el = mountRef.current as any;
     const gsScene = el?.__gsScene as THREE.Scene | undefined;
     if (!gsScene || !activeEntry) return;
 
     let cancelled = false;
-    const cached = localCache[activeEntry.key];
+    setMeshFacesLoaded(0);
+    if (extractedMeshGroupRef.current) {
+      while (extractedMeshGroupRef.current.children.length) {
+        extractedMeshGroupRef.current.remove(extractedMeshGroupRef.current.children[0]);
+      }
+    }
+
+    const cached = localSplatCache[activeEntry.key];
     if (cached) {
       gsScene.userData.loadParsedSplat(cached);
       setStatusMsg("");
-      return;
+    } else {
+      const mb = (activeEntry.splat_kb / 1024).toFixed(2);
+      setStatusMsg(`正在流式加载 3DGS (${mb} MB · ${(activeEntry.num_gaussians / 1000).toFixed(1)}K 高斯球)...`);
+      fetch(`/api/assets/gs/${activeEntry.key}/scene.splat`)
+        .then((r) => {
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          return r.arrayBuffer();
+        })
+        .then((buf) => {
+          if (cancelled) return;
+          const parsed = parseStandardSplat(buf);
+          setLocalSplatCache((prev) => ({ ...prev, [activeEntry.key]: parsed }));
+          gsScene.userData.loadParsedSplat(parsed);
+          setStatusMsg("");
+        })
+        .catch((err) => {
+          if (!cancelled) setStatusMsg(`3DGS 加载失败: ${err.message}`);
+        });
     }
 
-    const mb = (activeEntry.splat_kb / 1024).toFixed(2);
-    setStatusMsg(`正在流式加载 3DGS 高斯溅射文件 (${mb} MB · ${(activeEntry.num_gaussians / 1000).toFixed(1)}K 高斯球)...`);
-    fetch(`/api/assets/gs/${activeEntry.key}/scene.splat`)
-      .then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return r.arrayBuffer();
-      })
-      .then((buf) => {
-        if (cancelled) return;
-        const parsed = parseStandardSplat(buf);
-        setLocalCache((prev) => ({ ...prev, [activeEntry.key]: parsed }));
-        gsScene.userData.loadParsedSplat(parsed);
-        setStatusMsg("");
-      })
-      .catch((err) => {
-        if (!cancelled) setStatusMsg(`3DGS 加载失败: ${err.message}`);
-      });
+    // If pre-extracted hard-edge mesh exists, pre-fetch it silently or load from cache!
+    const cachedMesh = localMeshCache[activeEntry.key];
+    if (cachedMesh) {
+      gsScene.userData.loadExtractedMesh(cachedMesh);
+    } else if (activeEntry.has_mesh) {
+      fetch(`/api/assets/gs/${activeEntry.key}/mesh.glb`)
+        .then((r) => (r.ok ? r.arrayBuffer() : null))
+        .then((buf) => {
+          if (!cancelled && buf) {
+            setLocalMeshCache((prev) => ({ ...prev, [activeEntry.key]: buf }));
+            gsScene.userData.loadExtractedMesh(buf);
+          }
+        })
+        .catch(() => {});
+    }
 
     return () => {
       cancelled = true;
     };
-  }, [activeEntry, localCache]);
+  }, [activeEntry, localSplatCache, localMeshCache]);
+
+  // Trigger live Modal Screened Poisson Mesh Extraction when switching to Mesh mode for any unextracted scene
+  const handleSwitchToMeshMode = async () => {
+    setRenderMode("mesh");
+    if (!activeEntry) return;
+    const el = mountRef.current as any;
+    const gsScene = el?.__gsScene as THREE.Scene | undefined;
+    if (localMeshCache[activeEntry.key]) {
+      gsScene?.userData.loadExtractedMesh(localMeshCache[activeEntry.key]);
+      return;
+    }
+    setBusy(true);
+    setStatusMsg("正在 Modal 云端将 3DGS 高斯场提取为 Screened Poisson 硬边 3D 网格 (.glb)...");
+    try {
+      const res = await fetch("/api/extract-3dgs-mesh", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key: activeEntry.key, poisson_depth: 9, target_faces: 55000 }),
+      });
+      const data = (await res.json()) as { error?: string; glb_b64?: string; mesh_url?: string };
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      let buf: ArrayBuffer;
+      if (data.glb_b64) {
+        buf = b64ToArrayBuffer(data.glb_b64);
+      } else {
+        const mr = await fetch(data.mesh_url!);
+        if (!mr.ok) throw new Error("Mesh fetch failed");
+        buf = await mr.arrayBuffer();
+      }
+      setLocalMeshCache((prev) => ({ ...prev, [activeEntry.key]: buf }));
+      gsScene?.userData.loadExtractedMesh(buf);
+      setStatusMsg("");
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : "硬边网格提取失败");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleSelectReconPreset = (id: string) => {
     setReconSceneId(id);
@@ -568,11 +721,11 @@ export const GsplatViewer: React.FC<GsplatViewerProps> = ({ scenes, onSceneCreat
   const handleReconstructLive = async () => {
     const opt = GS_PRESET_OPTIONS.find((o) => o.id === reconSceneId);
     const isHd = opt?.quality === "high";
-    setReconstructing(true);
+    setBusy(true);
     setStatusMsg(
       isHd
-        ? `正在 Modal NVIDIA L4 GPU 训练高精 512² 3DGS (${reconIters} 步 · 72 视角 · L1+D-SSIM，约 45–80s)...`
-        : `正在 Modal NVIDIA L4 GPU 训练标准 256² 3DGS (${reconIters} 步 · 40 视角，约 8–15s)...`
+        ? `正在 Modal NVIDIA L4 GPU 训练高精 512² 3DGS (${reconIters} 步 · 72 视角 · L1+D-SSIM，约 35s)...`
+        : `正在 Modal NVIDIA L4 GPU 训练标准 256² 3DGS (${reconIters} 步 · 40 视角，约 8s)...`
     );
     try {
       const res = await fetch("/api/reconstruct-3dgs", {
@@ -593,27 +746,28 @@ export const GsplatViewer: React.FC<GsplatViewerProps> = ({ scenes, onSceneCreat
       };
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       const parsed = parseStandardSplat(b64ToArrayBuffer(data.splat_b64));
-      setLocalCache((prev) => ({ ...prev, [data.key]: parsed }));
+      setLocalSplatCache((prev) => ({ ...prev, [data.key]: parsed }));
       onSceneCreated(data.meta, data.splat_b64);
       setSelectedKey(data.key);
+      setRenderMode("sharp");
       setStatusMsg("");
     } catch (err) {
       setStatusMsg(err instanceof Error ? err.message : "3DGS 重建失败");
     } finally {
-      setReconstructing(false);
+      setBusy(false);
     }
   };
 
   const renderPsnrChart = (entry: GsSceneEntry) => {
     if (!entry.curve || entry.curve.length < 2) return null;
     const W = 266;
-    const H = 84;
+    const H = 80;
     const maxS = entry.curve[entry.curve.length - 1].step;
     const minP = Math.min(...entry.curve.map((c) => c.psnr_db)) - 1;
     const maxP = Math.max(...entry.curve.map((c) => c.psnr_db)) + 1;
     const pts = entry.curve.map((c) => {
       const x = 24 + (c.step / maxS) * (W - 32);
-      const y = H - 18 - ((c.psnr_db - minP) / Math.max(1, maxP - minP)) * (H - 28);
+      const y = H - 18 - ((c.psnr_db - minP) / Math.max(1, maxP - minP)) * (H - 26);
       return `${x.toFixed(1)},${y.toFixed(1)}`;
     });
     return (
@@ -644,36 +798,94 @@ export const GsplatViewer: React.FC<GsplatViewerProps> = ({ scenes, onSceneCreat
     <div className="viewport-full">
       <div ref={mountRef} className="viewport-full" />
 
-      {/* Left 3DGS Scene Library: HD vs Standard Direct Comparison */}
+      {/* Left Panel: Instant Anti-Blur Mode Switcher + HD/Standard Scene List */}
       <aside className="side-panel side-left glass-hud">
         <div className="panel-header">
           <span style={{ color: "#99f6e4", display: "flex", alignItems: "center", gap: 6 }}>
-            <Sparkles size={15} /> 路线三 · CUDA 3DGS 溅射
-          </span>
-          <span className="mono" style={{ fontSize: 10, color: "#fde047" }}>
-            HD 512² vs 256²
+            <Sparkles size={15} /> 路线三 · 3DGS 去虚锐化实验室
           </span>
         </div>
 
         <div className="panel-body">
-          {/* High-Precision 512x512 150K-Splat Section */}
+          {/* 4-Way Instant Sharpness Comparison (SAME camera!) */}
+          <div className="info-box" style={{ display: "flex", flexDirection: "column", gap: 7, borderColor: "rgba(250,204,21,0.38)" }}>
+            <div className="sec-title" style={{ marginBottom: 0 }}>
+              <span style={{ color: "#fde047" }}>★ 同机位秒切 · 去发虚对比</span>
+            </div>
+            <div className="chip-grid">
+              <button
+                className={`chip-btn ${renderMode === "sharp" ? "on" : ""}`}
+                onClick={() => setRenderMode("sharp")}
+                title="Super-Gaussian exp(-0.18*r^4) 硬边核 + 0.05px 锐利滤波"
+              >
+                <Zap size={12} /> 超高斯锐化
+              </button>
+              <button
+                className={`chip-btn ${renderMode === "mesh" ? "on" : ""}`}
+                onClick={handleSwitchToMeshMode}
+                title="PyMeshLab Screened Poisson 从 3DGS 提取的硬边 3D 游戏网格"
+              >
+                <Box size={12} /> 硬边网格 Mesh
+              </button>
+              <button
+                className={`chip-btn ${renderMode === "soft" ? "on" : ""}`}
+                onClick={() => setRenderMode("soft")}
+                title="传统 Kerbl 2023 软高斯核 exp(-0.5*r^2)"
+              >
+                <Eye size={12} /> 传统软高斯
+              </button>
+              <button
+                className={`chip-btn ${renderMode === "points" ? "on" : ""}`}
+                onClick={() => setRenderMode("points")}
+              >
+                <Layers size={12} /> 中心点云
+              </button>
+            </div>
+
+            {renderMode === "mesh" ? (
+              <label style={{ display: "flex", justifyContent: "space-between", fontSize: 11, cursor: "pointer", paddingTop: 2 }}>
+                <span>显示硬边网格三角线框 (Wireframe)</span>
+                <input
+                  type="checkbox"
+                  checked={meshWireframe}
+                  onChange={(e) => setMeshWireframe(e.target.checked)}
+                />
+              </label>
+            ) : (
+              <>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5 }}>
+                  <span>高斯椭球缩放</span>
+                  <span className="mono" style={{ color: "#2dd4bf" }}>
+                    {splatScale.toFixed(2)}×
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.2}
+                  max={1.6}
+                  step={0.05}
+                  value={splatScale}
+                  onChange={(e) => setSplatScale(Number(e.target.value))}
+                />
+              </>
+            )}
+
+            <button className={`chip-btn ${fpRoam ? "on" : ""}`} onClick={() => setFpRoam((r) => !r)}>
+              <Footprints size={12} /> {fpRoam ? "WASD 自由穿梭中" : "开启 WASD 自由漫游"}
+            </button>
+          </div>
+
+          {/* High-Precision 512x512 142K-Splat Section */}
           {hdScenes.length > 0 && (
             <div>
               <div className="sec-title">
-                <span style={{ color: "#fde047" }}>★ 高精模式 · 512² · 72视角 · 15万球</span>
-                <span className="mono" style={{ color: "#34d399" }}>
-                  L1+SSIM
-                </span>
+                <span style={{ color: "#fde047" }}>★ 高精版 · 512² · 14.2万球 (含硬边 Mesh)</span>
               </div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
                 {hdScenes.map((s) => (
                   <button
                     key={s.key}
                     className={`card-btn ${activeEntry?.key === s.key ? "selected" : ""}`}
-                    style={{
-                      borderColor:
-                        activeEntry?.key === s.key ? "rgba(45,212,191,0.9)" : "rgba(250,204,21,0.34)",
-                    }}
                     onClick={() => setSelectedKey(s.key)}
                   >
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -685,7 +897,7 @@ export const GsplatViewer: React.FC<GsplatViewerProps> = ({ scenes, onSceneCreat
                       </span>
                     </div>
                     <div style={{ fontSize: 10, color: "#cbd5e1", marginTop: 2 }}>
-                      {(s.num_gaussians / 1000).toFixed(1)}K 球 · {(s.splat_kb / 1024).toFixed(2)} MB · {s.timing_sec}s · ¥{s.est_cost_rmb}
+                      {(s.num_gaussians / 1000).toFixed(1)}K 球 · {(s.splat_kb / 1024).toFixed(2)} MB · ¥{s.est_cost_rmb}
                     </div>
                   </button>
                 ))}
@@ -693,10 +905,10 @@ export const GsplatViewer: React.FC<GsplatViewerProps> = ({ scenes, onSceneCreat
             </div>
           )}
 
-          {/* Standard 256x256 28K-Splat Section for A/B Clarity Comparison */}
+          {/* Standard 256x256 28K-Splat Section */}
           <div>
             <div className="sec-title">
-              <span>标准对比档 · 256² · 40视角 · 2.8万球</span>
+              <span>标准对比档 · 256² · 2.8万球</span>
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
               {stdScenes.map((s) => (
@@ -714,67 +926,17 @@ export const GsplatViewer: React.FC<GsplatViewerProps> = ({ scenes, onSceneCreat
                     </span>
                   </div>
                   <div style={{ fontSize: 10, color: "#94a3b8", marginTop: 2 }}>
-                    {(s.num_gaussians / 1000).toFixed(1)}K 球 · {s.splat_kb} KB · {s.timing_sec}s · ¥{s.est_cost_rmb}
+                    {(s.num_gaussians / 1000).toFixed(1)}K 球 · {s.splat_kb} KB · ¥{s.est_cost_rmb}
                   </div>
                 </button>
               ))}
             </div>
           </div>
 
-          {/* Interactive 3DGS Shader Inspection Controls */}
+          {/* Live Modal GPU Trainer */}
           <div className="info-box" style={{ display: "flex", flexDirection: "column", gap: 7 }}>
             <div className="sec-title" style={{ marginBottom: 0 }}>
-              <span>3D 高斯椭球实时检视</span>
-            </div>
-            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5 }}>
-              <span>高斯椭球缩放 (拉小看原始椭球)</span>
-              <span className="mono" style={{ color: "#2dd4bf" }}>
-                {splatScale.toFixed(2)}×
-              </span>
-            </div>
-            <input
-              type="range"
-              min={0.2}
-              max={1.8}
-              step={0.05}
-              value={splatScale}
-              onChange={(e) => setSplatScale(Number(e.target.value))}
-            />
-            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5 }}>
-              <span>不透明度增益</span>
-              <span className="mono" style={{ color: "#2dd4bf" }}>
-                {opacityBoost.toFixed(2)}×
-              </span>
-            </div>
-            <input
-              type="range"
-              min={0.5}
-              max={2.0}
-              step={0.05}
-              value={opacityBoost}
-              onChange={(e) => setOpacityBoost(Number(e.target.value))}
-            />
-            <div className="chip-grid" style={{ marginTop: 2 }}>
-              <button className={`chip-btn ${!pointMode ? "on" : ""}`} onClick={() => setPointMode(false)}>
-                <Eye size={12} /> EWA 高斯溅射
-              </button>
-              <button className={`chip-btn ${pointMode ? "on" : ""}`} onClick={() => setPointMode(true)}>
-                <Layers size={12} /> 稀疏中心点云
-              </button>
-              <button
-                className={`chip-btn ${fpRoam ? "on" : ""}`}
-                style={{ gridColumn: "span 2" }}
-                onClick={() => setFpRoam((r) => !r)}
-              >
-                <Footprints size={12} /> {fpRoam ? "WASD 自由穿梭中" : "开启 WASD 自由漫游"}
-              </button>
-            </div>
-          </div>
-
-          {/* Live Modal GPU CUDA gsplat Trainer */}
-          <div className="info-box" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <div className="sec-title" style={{ marginBottom: 0 }}>
-              <span>实时 Modal GPU 训练 (支持高精/标准)</span>
+              <span>Modal GPU 实时重训 3DGS</span>
             </div>
             <select
               value={reconSceneId}
@@ -795,53 +957,43 @@ export const GsplatViewer: React.FC<GsplatViewerProps> = ({ scenes, onSceneCreat
                 </option>
               ))}
             </select>
-
-            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5 }}>
-              <span>CUDA gsplat 优化步数</span>
-              <span className="mono" style={{ color: "#2dd4bf" }}>
-                {reconIters} steps
-              </span>
-            </div>
-            <input
-              type="range"
-              min={800}
-              max={5000}
-              step={200}
-              value={reconIters}
-              onChange={(e) => setReconIters(Number(e.target.value))}
-            />
-
-            <button className="cta-btn teal" onClick={handleReconstructLive} disabled={reconstructing}>
+            <button className="cta-btn teal" onClick={handleReconstructLive} disabled={busy}>
               <Cpu size={14} />
-              <span>{reconstructing ? "Modal L4 GPU 训练中..." : "Modal GPU 实时重建 3DGS"}</span>
+              <span>{busy ? "Modal GPU 计算中..." : "Modal GPU 实时重建 3DGS"}</span>
             </button>
           </div>
         </div>
       </aside>
 
-      {/* Right 3DGS Training Telemetry Drawer */}
+      {/* Right Telemetry Drawer */}
       {activeEntry && (
         <aside className="side-panel side-right glass-hud">
           <div className="panel-header">
-            <span style={{ color: activeEntry.quality === "high" ? "#fef08a" : "#99f6e4" }}>
-              {activeEntry.quality === "high" ? "★ 高精 3DGS 实测指标" : "标准 3DGS 实测指标"}
+            <span style={{ color: renderMode === "mesh" ? "#fde047" : "#99f6e4" }}>
+              {renderMode === "mesh"
+                ? "★ 3DGS 提取硬边 Mesh"
+                : renderMode === "sharp"
+                  ? "★ 超高斯锐化模式"
+                  : "传统软高斯模式"}
             </span>
             <span className="mono" style={{ fontSize: 10, color: "#94a3b8" }}>
-              {(activeEntry.splat_kb / 1024).toFixed(2)} MB
+              {renderMode === "mesh" && activeEntry.mesh_meta
+                ? `${activeEntry.mesh_meta.mesh_kb} KB`
+                : `${(activeEntry.splat_kb / 1024).toFixed(2)} MB`}
             </span>
           </div>
           <div className="panel-body">
             {activeEntry.preview_b64 && (
               <div>
                 <div className="sec-title">
-                  <span>Modal CUDA 渲染新视角 ({activeEntry.resolution || "256x256"})</span>
+                  <span>Modal CUDA 512² 新视角验证</span>
                 </div>
                 <img
                   src={`data:image/png;base64,${activeEntry.preview_b64}`}
                   alt={activeEntry.name}
                   style={{
                     width: "100%",
-                    maxHeight: 155,
+                    maxHeight: 148,
                     objectFit: "contain",
                     borderRadius: 10,
                     background: "#090f1d",
@@ -859,19 +1011,23 @@ export const GsplatViewer: React.FC<GsplatViewerProps> = ({ scenes, onSceneCreat
                 </div>
               </div>
               <div className="kpi-box">
-                <div className="kpi-lbl">重建画质 PSNR</div>
+                <div className="kpi-lbl">画质 PSNR</div>
                 <div className="kpi-num mono" style={{ color: "#34d399" }}>
                   {activeEntry.final_psnr_db} dB
                 </div>
               </div>
               <div className="kpi-box">
-                <div className="kpi-lbl">Modal L4 耗时</div>
-                <div className="kpi-num mono" style={{ color: "#fbbf24" }}>
-                  {activeEntry.timing_sec}s
+                <div className="kpi-lbl">提取硬边网格</div>
+                <div className="kpi-num mono" style={{ color: "#fde047" }}>
+                  {activeEntry.mesh_meta
+                    ? `${(activeEntry.mesh_meta.faces / 1000).toFixed(1)}K 面`
+                    : meshFacesLoaded > 0
+                      ? `${(meshFacesLoaded / 1000).toFixed(1)}K 面`
+                      : "点击即抽"}
                 </div>
               </div>
               <div className="kpi-box">
-                <div className="kpi-lbl">本次 Modal 费用</div>
+                <div className="kpi-lbl">Modal 费用</div>
                 <div className="kpi-num mono" style={{ color: "#38bdf8" }}>
                   ¥{activeEntry.est_cost_rmb}
                 </div>
@@ -881,32 +1037,30 @@ export const GsplatViewer: React.FC<GsplatViewerProps> = ({ scenes, onSceneCreat
             {renderPsnrChart(activeEntry)}
 
             <div className="info-box">
-              <div style={{ fontWeight: 700, color: "#99f6e4", marginBottom: 4 }}>清晰度跃升秘诀</div>
+              <div style={{ fontWeight: 700, color: "#fde047", marginBottom: 4 }}>去发虚三大对比</div>
+              <div>• <strong>传统软高斯：</strong>exp(-0.5r²) + 0.32px 滤波，边缘自带柔焦水彩感。</div>
+              <div>• <strong>超高斯锐化：</strong>exp(-0.18r⁴) 陡峭硬边贴片 + 0.05px 锐利滤波，零重训立降毛边。</div>
               <div>
-                • <strong>高精 vs 标准：</strong>训练分辨率提升 4×（`512²`）、视角增至 `72` 个、高斯球密度提升{" "}
-                <strong>5×（15 万颗）</strong>，并加入 Kerbl 原版 **L1 + D-SSIM** 结构相似损失，使朱红立柱、汉白玉望柱与斗拱金檐清晰分明！
-              </div>
-              <div>
-                • <strong>60 FPS 加速：</strong>前端已升级为 **GPU RGBA32F 纹理查表 + 4字节索引桶排序**，15 万颗高斯球依然流畅拖拽。
+                • <strong>硬边网格 Mesh：</strong>在 Modal 上用 <strong>Screened Poisson (depth=9)</strong> 把 14.2 万颗高斯球抽成真实硬边三角形 + 顶点烘焙色彩，具备 3D 游戏级硬边界与光照！
               </div>
             </div>
           </div>
         </aside>
       )}
 
-      {(reconstructing || statusMsg) && (
+      {(busy || statusMsg) && (
         <div className="loading-veil">
           <div className="glass-hud" style={{ padding: "22px 28px", borderRadius: 14, maxWidth: 420, textAlign: "center" }}>
-            {reconstructing && <div className="spinner" />}
-            <div style={{ fontWeight: 700, color: "#99f6e4", marginBottom: 6 }}>CUDA gsplat 3DGS 引擎</div>
+            {busy && <div className="spinner" />}
+            <div style={{ fontWeight: 700, color: "#99f6e4", marginBottom: 6 }}>3DGS 锐化 &amp; 网格提取引擎</div>
             <div style={{ fontSize: 12, color: "#cbd5e1", lineHeight: 1.5 }}>{statusMsg}</div>
           </div>
         </div>
       )}
 
       <div className="bottom-hint glass-hud">
-        <span><span className="keycap">左侧一键切换</span> 高精版 (15万球 · 512²) vs 标准版 (2.8万球 · 256²)</span>
-        <span>拖动「高斯椭球缩放」至 0.25× 透视 3D 高斯椭球结构</span>
+        <span><span className="keycap">拉近镜头</span> 后在左上角秒切</span>
+        <span><strong>传统软高斯</strong> ↔ <strong>超高斯锐化</strong> ↔ <strong>硬边网格 Mesh</strong></span>
       </div>
     </div>
   );

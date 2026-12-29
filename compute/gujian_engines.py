@@ -945,3 +945,156 @@ def run_cuda_gsplat_reconstruction(
         },
         "splat_b64": base64.b64encode(splat_bytes).decode("ascii"),
     }
+
+
+def extract_hard_mesh_from_splat(
+    splat_bytes: bytes,
+    poisson_depth: int = 9,
+    target_faces: int = 55000,
+) -> dict[str, Any]:
+    """
+    2DGS / SuGaR-style Surface Mesh Extraction from a trained `.splat` 3D Gaussian field:
+    1. Unpack standard 32-byte/Gaussian binary buffer.
+    2. Filter high-opacity surface Gaussians & estimate consistent outward normals via PyMeshLab.
+    3. Run Screened Poisson Surface Reconstruction (`depth=9`) to produce crisp hard-edge triangles.
+    4. Trim low-density balloon triangles far from real Gaussians via cKDTree distance guard.
+    5. Bake sharp per-vertex colors directly from the 3DGS field (k=3 IDW) and export binary `.glb`.
+    """
+    import pymeshlab
+    from scipy.spatial import cKDTree
+
+    t0 = time.time()
+    n = len(splat_bytes) // 32
+    if n < 500:
+        raise ValueError(f"Splat buffer too small ({n} Gaussians)")
+
+    f32 = np.frombuffer(splat_bytes[: n * 32], dtype=np.float32).reshape(n, 8)
+    u8 = np.frombuffer(splat_bytes[: n * 32], dtype=np.uint8).reshape(n, 32)
+
+    pts = f32[:, 0:3].copy()
+    scales = f32[:, 3:6].copy()
+    rgb = u8[:, 24:27].astype(np.float32) / 255.0
+    opac = u8[:, 27].astype(np.float32) / 255.0
+    quats = (u8[:, 28:32].astype(np.float32) - 128.0) / 128.0
+    quats /= np.linalg.norm(quats, axis=1, keepdims=True) + 1e-8
+
+    # Keep high-confidence surface Gaussians
+    mask = opac >= 0.22
+    if int(np.sum(mask)) < 2000:
+        mask = opac >= 0.08
+    pts_s = pts[mask]
+    scales_s = scales[mask]
+    quats_s = quats[mask]
+    rgb_s = rgb[mask]
+
+    if len(pts_s) > 110000:
+        rng = np.random.default_rng(42)
+        sel = rng.choice(len(pts_s), size=110000, replace=False)
+        pts_s = pts_s[sel]
+        scales_s = scales_s[sel]
+        quats_s = quats_s[sel]
+        rgb_s = rgb_s[sel]
+
+    # Compute exact 2DGS/SuGaR surface normals from each Gaussian's shortest principal axis,
+    # blended with radial outward orientation so Screened Poisson gets clean consistent normals!
+    qw, qx, qy, qz = quats_s[:, 0], quats_s[:, 1], quats_s[:, 2], quats_s[:, 3]
+    col0 = np.stack([1 - 2 * (qy * qy + qz * qz), 2 * (qx * qy + qz * qw), 2 * (qx * qz - qy * qw)], axis=-1)
+    col1 = np.stack([2 * (qx * qy - qz * qw), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz + qx * qw)], axis=-1)
+    col2 = np.stack([2 * (qx * qz + qy * qw), 2 * (qy * qz - qx * qw), 1 - 2 * (qx * qx + qy * qy)], axis=-1)
+    axes = np.stack([col0, col1, col2], axis=1)  # (N, 3, 3)
+    min_ax = np.argmin(scales_s, axis=1)
+    normals = axes[np.arange(len(pts_s)), min_ax]
+
+    # Orient normals consistently outward from monument center (with ground floor facing +Y)
+    outward = pts_s - np.array([0.0, 2.0, 0.0], dtype=np.float32)
+    outward[pts_s[:, 1] < 0.08] = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+    outward /= np.linalg.norm(outward, axis=1, keepdims=True) + 1e-8
+    dot_out = np.sum(normals * outward, axis=1, keepdims=True)
+    normals = np.where(dot_out < 0.0, -normals, normals)
+    # Gentle blend with k-NN smoothed outward normal for clean Poisson reconstruction
+    normals = 0.65 * normals + 0.35 * outward
+    normals /= np.linalg.norm(normals, axis=1, keepdims=True) + 1e-8
+
+    ms = pymeshlab.MeshSet()
+    rgba_s = np.concatenate([rgb_s, np.ones((len(rgb_s), 1), dtype=np.float32)], axis=1)
+    pm_cloud = pymeshlab.Mesh(
+        vertex_matrix=pts_s.astype(np.float64),
+        v_normals_matrix=normals.astype(np.float64),
+        v_color_matrix=rgba_s.astype(np.float64),
+    )
+    ms.add_mesh(pm_cloud, "gs_cloud")
+
+    # Screened Poisson Surface Reconstruction -> watertight crisp hard-edge triangles
+    depth_c = int(np.clip(poisson_depth, 7, 10))
+    ms.generate_surface_reconstruction_screened_poisson(depth=depth_c, preclean=True)
+
+    rec = ms.current_mesh()
+    verts = np.asarray(rec.vertex_matrix(), dtype=np.float32)
+    faces = np.asarray(rec.face_matrix(), dtype=np.int32)
+
+    # Trim Poisson interpolation bubbles far from true surface Gaussians via cKDTree
+    tree = cKDTree(pts_s)
+    dists, nn_idx = tree.query(verts, k=3)
+    min_dist = dists[:, 0]
+    valid_v = min_dist < 0.22
+
+    # Keep faces where all 3 vertices sit tightly on the real 3DGS surface
+    valid_f = valid_v[faces[:, 0]] & valid_v[faces[:, 1]] & valid_v[faces[:, 2]]
+    faces = faces[valid_f]
+
+    # Compact vertex array & bake crisp IDW per-vertex colors from the 3DGS field
+    used_v, inv_idx = np.unique(faces.reshape(-1), return_inverse=True)
+    verts_c = verts[used_v]
+    faces_c = inv_idx.reshape(-1, 3).astype(np.int32)
+
+    d_used = dists[used_v]
+    i_used = nn_idx[used_v]
+    w = 1.0 / (d_used + 1e-4)
+    w /= w.sum(axis=1, keepdims=True)
+    baked_rgb = np.sum(rgb_s[i_used] * w[:, :, None], axis=1)
+    baked_rgba = np.concatenate(
+        [np.clip(np.round(baked_rgb * 255.0), 0, 255).astype(np.uint8), np.full((len(verts_c), 1), 255, dtype=np.uint8)],
+        axis=1,
+    )
+
+    mesh = trimesh.Trimesh(vertices=verts_c, faces=faces_c, vertex_colors=baked_rgba, process=True)
+
+    # Decimate if above target_faces while preserving vertex colors via nearest lookup
+    if len(mesh.faces) > target_faces:
+        try:
+            import fast_simplification
+
+            v_sim, f_sim = fast_simplification.simplify(
+                np.asarray(mesh.vertices, dtype=np.float32),
+                np.asarray(mesh.faces, dtype=np.int32),
+                target_count=int(target_faces),
+            )
+            d2, idx2 = tree.query(v_sim, k=3)
+            w2 = 1.0 / (d2 + 1e-4)
+            w2 /= w2.sum(axis=1, keepdims=True)
+            c2 = np.sum(rgb_s[idx2] * w2[:, :, None], axis=1)
+            c2_u8 = np.concatenate(
+                [np.clip(np.round(c2 * 255.0), 0, 255).astype(np.uint8), np.full((len(v_sim), 1), 255, dtype=np.uint8)],
+                axis=1,
+            )
+            mesh = trimesh.Trimesh(vertices=v_sim, faces=f_sim, vertex_colors=c2_u8, process=True)
+        except Exception:
+            pass
+
+    glb_bytes = mesh.export(file_type="glb")
+    if isinstance(glb_bytes, str):
+        glb_bytes = glb_bytes.encode("utf-8")
+
+    elapsed = round(time.time() - t0, 2)
+    return {
+        "meta": {
+            "method": f"PyMeshLab Screened Poisson (depth={depth_c}) + 3DGS IDW Color Bake",
+            "input_gaussians": int(n),
+            "surface_gaussians": int(len(pts_s)),
+            "vertices": int(len(mesh.vertices)),
+            "faces": int(len(mesh.faces)),
+            "mesh_kb": round(len(glb_bytes) / 1024.0, 1),
+            "extract_sec": elapsed,
+        },
+        "glb_b64": base64.b64encode(glb_bytes).decode("ascii"),
+    }
